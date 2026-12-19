@@ -40,6 +40,13 @@ fn config_text(root: &Utf8Path, em: &EmscriptenToolchain) -> String {
          # working directory: the workspace root.\n\
          tempfile.tempdir = os.path.join(_root, \".anubis-temp\", \"emscripten\")\n\
          os.makedirs(tempfile.tempdir, exist_ok=True)\n\
+         # node on Windows aborts at startup without SYSTEMROOT (its random\n\
+         # source). Ask Windows where it is, not the user's environment.\n\
+         if os.name == \"nt\":\n\
+         \x20   import ctypes\n\
+         \x20   _windir = ctypes.create_unicode_buffer(260)\n\
+         \x20   ctypes.windll.kernel32.GetSystemWindowsDirectoryW(_windir, 260)\n\
+         \x20   os.environ[\"SYSTEMROOT\"] = _windir.value\n\
          LLVM_ROOT = {}\n\
          BINARYEN_ROOT = {}\n\
          NODE_JS = {}\n\
