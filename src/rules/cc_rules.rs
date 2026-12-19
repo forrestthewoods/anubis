@@ -95,6 +95,11 @@ pub struct CcBinary {
     #[serde(default)] pub library_dirs: Vec<Utf8PathBuf>,
     /// Apple frameworks to link (`-framework X`); Mach-O targets only.
     #[serde(default)] pub frameworks: Vec<String>,
+    /// Extra arguments for this binary's link, after the toolchain's
+    /// `linker_flags` and as the linker spells them (`-sMODULARIZE=1` for an
+    /// Emscripten target). A `RelPath` given as its own argument (`"--pre-js",
+    /// RelPath("pre.js")`) is a file the link reads: it is in the cache key.
+    #[serde(default)] pub linker_flags: Vec<String>,
     #[serde(default)] pub exe_name: Option<String>,
     /// Files the program reads at run time (Buck's `resources`), staged next
     /// to it at their path relative to this ANUBIS file's directory, e.g.
@@ -275,6 +280,8 @@ struct CcTargetSpec {
     kind: CcOutputKind,
     /// Executables: run-time files, as (source, path relative to the exe).
     resources: Vec<(Utf8PathBuf, String)>,
+    /// Executables: the target's own `linker_flags`.
+    linker_flags: Vec<String>,
 }
 
 // ----------------------------------------------------------------------------
@@ -605,6 +612,7 @@ fn build_cc_binary(binary: &CcBinary, job: Job) -> anyhow::Result<JobOutcome> {
             own_args,
             kind: CcOutputKind::Executable,
             resources,
+            linker_flags: binary.linker_flags.clone(),
         },
         job,
     )
@@ -639,6 +647,7 @@ fn build_cc_library(lib: &CcLibrary, job: Job) -> anyhow::Result<JobOutcome> {
             own_args,
             kind,
             resources: Vec::new(),
+            linker_flags: Vec::new(),
         },
         job,
     )
@@ -728,7 +737,7 @@ fn build_cc_target(spec: CcTargetSpec, job: Job) -> anyhow::Result<JobOutcome> {
         let ctx = final_job.ctx.clone();
         match spec.kind {
             CcOutputKind::StaticLibrary => archive_static_library(&child_jobs, &spec.target, &spec.name, ctx, lang),
-            _ => link_cc(&child_jobs, &spec.target, &spec.kind, &spec.name, ctx, &extra_args, link_lang, &spec.resources),
+            _ => link_cc(&child_jobs, &spec.target, &spec.kind, &spec.name, ctx, &extra_args, link_lang, &spec.resources, &spec.linker_flags),
         }
     };
     let continuation_job = job.ctx.new_job(format!("{} ({})", job.desc, step), display, Box::new(final_step));
@@ -1138,6 +1147,7 @@ fn link_cc(
     extra_args: &CcExtraArgs,
     lang: CcLanguage,
     resources: &[(Utf8PathBuf, String)],
+    target_linker_flags: &[String],
 ) -> anyhow::Result<JobOutcome> {
     let shared = matches!(kind, CcOutputKind::SharedLibrary | CcOutputKind::Module { .. });
     let inputs = collect_inputs(&ctx, child_jobs)?;
@@ -1145,13 +1155,24 @@ fn link_cc(
     let mode = ctx.mode.as_ref().unwrap();
     let flavor = LinkerFlavor::for_mode(mode)?;
     let is_msvc_linker = flavor == LinkerFlavor::Coff;
+    // The linker is `emcc`, a compiler driver: it takes `-Wl,` flags as
+    // they are, and writes `<name>.js` with `<name>.wasm` next to it.
+    let is_emcc = flavor == LinkerFlavor::Emscripten;
+    bail_loc_if!(
+        is_emcc && shared,
+        "{}: Emscripten targets link statically; shared libraries and Python extensions aren't supported in mode {}",
+        target.target_path(),
+        mode.name
+    );
 
     // Build linker-specific arguments (NOT compiler args)
     let mut args: Vec<String> = Vec::new();
     let cc_toolchain = ctx.get_cc_toolchain(lang)?;
 
     for flag in &cc_toolchain.linker_flags {
-        if let Some(stripped) = flag.strip_prefix("-Wl,") {
+        if is_emcc {
+            args.push(flag.clone());
+        } else if let Some(stripped) = flag.strip_prefix("-Wl,") {
             // Split comma-separated flags that were passed through -Wl,
             args.extend(stripped.split(',').filter(|p| !p.is_empty()).map(str::to_owned));
         } else if shared && flag.starts_with("--dynamic-linker") {
@@ -1231,6 +1252,7 @@ fn link_cc(
         (CcOutputKind::SharedLibrary, LinkerFlavor::Elf) => link_dir.join(format!("lib{name}.so")),
         (CcOutputKind::SharedLibrary, LinkerFlavor::MachO) => link_dir.join(format!("lib{name}.dylib")),
         (_, LinkerFlavor::Coff) => link_dir.join(format!("{name}.exe")),
+        (_, LinkerFlavor::Emscripten) => link_dir.join(format!("{name}.js")),
         (_, _) => link_dir.join(name),
     };
     // A shared library's own file goes next to the executable with its deps'.
@@ -1243,6 +1265,10 @@ fn link_cc(
     };
 
     let mut outputs = vec![crate::build_cache::ActionOutput { path: output_file.clone(), optional: false }];
+    if is_emcc {
+        // Optional: `-sSINGLE_FILE` puts the module inside the `.js`.
+        outputs.push(crate::build_cache::ActionOutput { path: output_file.with_extension("wasm"), optional: true });
+    }
     if shared {
         match flavor {
             LinkerFlavor::Coff => {
@@ -1284,11 +1310,12 @@ fn link_cc(
                 args.push("-install_name".into());
                 args.push(format!("@rpath/lib{name}.dylib"));
             }
+            LinkerFlavor::Emscripten => unreachable!("checked above"),
         }
     }
     if shared || !inputs.runtime_files.is_empty() {
         match flavor {
-            LinkerFlavor::Coff => {}
+            LinkerFlavor::Coff | LinkerFlavor::Emscripten => {}
             LinkerFlavor::Elf => args.push("-rpath=$ORIGIN".into()),
             // The directory of the binary doing the loading: the executable,
             // or a dylib loading its own deps. Both sit in one directory.
@@ -1337,6 +1364,8 @@ fn link_cc(
         args.push("-o".into());
         args.push(output_file.to_string());
     }
+    // Last, so the target's flags win over the toolchain's (`-O1` after `-O2`).
+    args.extend(target_linker_flags.iter().cloned());
 
     // `produced`: the link outputs this action actually has, so a PDB an
     // older link left in `link/` is never staged next to a newer exe.
@@ -1350,8 +1379,14 @@ fn link_cc(
                 ..Default::default()
             })))
         } else {
-            let (staged_exe, runtime_files, resources) =
+            let (staged_exe, mut runtime_files, resources) =
                 stage_executable(&ctx, produced, &inputs.runtime_files, resources, &bin_dir)?;
+            if is_emcc {
+                // The `.js` loads the `.wasm` next to it: it ships with it.
+                for extra in produced.iter().skip(1) {
+                    runtime_files.push(bin_dir.join(crate::file_name!(extra)?));
+                }
+            }
             Ok(JobOutcome::Success(Arc::new(CompileExeArtifact { output_file: staged_exe, runtime_files, resources })))
         }
     };
@@ -1369,6 +1404,16 @@ fn link_cc(
             let mut kb = cache.key_for_command("cc_link", linker, &args, None)?;
             if let Some((dsymutil, _)) = &dsym {
                 kb.field(cache.tool_identity(dsymutil)?);
+            }
+            if is_emcc {
+                // What runs `emcc` and what it runs: Python, node, and the
+                // LLVM and Binaryen it is configured with.
+                let em = ctx.get_toolchain()?.emscripten()?;
+                kb.field(cache.tool_identity(&em.python)?);
+                kb.field(cache.tool_identity(&em.node)?);
+                for install in cache.natron_installs_in_args(&[em.llvm_root.to_string(), em.binaryen_root.to_string()]) {
+                    kb.field(install);
+                }
             }
             cache.key_add_files(&mut kb, &link_inputs)?.then(|| kb.finish())
         }
@@ -1398,13 +1443,33 @@ fn link_cc(
         };
         let args: Vec<String> = args.iter().map(strip).collect();
         write_response_file(&response_file, &args, true)?;
+    } else if is_emcc {
+        // Relative to the workspace root, where the link runs, so nothing
+        // emcc records (debug info, a source map) names the checkout.
+        let root = format!("{}/", ctx.anubis.root.clone().slash_fix());
+        let strip = |a: &String| match (a.strip_prefix(&root), a.strip_prefix("-L").and_then(|d| d.strip_prefix(&root))) {
+            (Some(rest), _) => rest.to_owned(),
+            (None, Some(dir)) => format!("-L{dir}"),
+            (None, None) => a.clone(),
+        };
+        let args: Vec<String> = args.iter().map(strip).collect();
+        write_response_file(&response_file, &args, false)?;
     } else {
         write_response_file(&response_file, &args, false)?;
     }
     let (output, link_duration) = {
         let _span = tracing::info_span!("link", target = %name).entered();
         let link_start = std::time::Instant::now();
-        let output = run_command_verbose(linker.as_ref(), &[format!("@{response_file}")], verbose, &ctx.anubis.root)?;
+        let output = if is_emcc {
+            let em = ctx.get_toolchain()?.emscripten()?;
+            let config = super::emscripten::config_file(&ctx.anubis.root, em)?;
+            // -E, -B: Python reads no PYTHON* variable (there are none) and
+            // writes no bytecode into the install.
+            let args = ["-E", "-B", linker.as_str(), "--em-config", config.as_str(), &format!("@{response_file}")];
+            run_command_verbose(em.python.as_ref(), &args.map(String::from), verbose, &ctx.anubis.root)?
+        } else {
+            run_command_verbose(linker.as_ref(), &[format!("@{response_file}")], verbose, &ctx.anubis.root)?
+        };
         (output, link_start.elapsed())
     };
 
@@ -1451,6 +1516,8 @@ enum LinkerFlavor {
     Elf,
     /// Mach-O via ld64.lld (macOS).
     MachO,
+    /// WebAssembly plus the JavaScript that hosts it, via `emcc`.
+    Emscripten,
 }
 
 impl LinkerFlavor {
@@ -1458,6 +1525,7 @@ impl LinkerFlavor {
         match mode.vars.get("target_platform").map(|s| s.as_str()) {
             Some("windows") => Ok(Self::Coff),
             Some("macos") => Ok(Self::MachO),
+            Some("emscripten") => Ok(Self::Emscripten),
             // Any other platform (linux, a user's freebsd or android mode) links as ELF.
             Some(_) => Ok(Self::Elf),
             None => bail_loc!("mode {} sets no target_platform", mode.name),

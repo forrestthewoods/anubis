@@ -34,6 +34,8 @@ pub struct Toolchain {
     pub zig: Option<ZigToolchain>,
     #[serde(default)]
     pub python: Option<PyToolchain>,
+    #[serde(default)]
+    pub emscripten: Option<EmscriptenToolchain>,
 
     /// Mode target for building tools that run during the build (e.g., //mode:win_release).
     /// This mode is used when building tools that run on the build platform,
@@ -121,6 +123,24 @@ pub struct ZigToolchain {
     pub compiler: Utf8PathBuf,
 }
 
+/// Emscripten (`target_platform = "emscripten"`): what a link needs besides
+/// the C/C++ toolchain's `linker` (`emcc.py` / `em++.py`). Compiles call
+/// Emscripten's clang directly and need none of this.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+#[serde(deny_unknown_fields)]
+pub struct EmscriptenToolchain {
+    /// Host interpreter that runs `emcc.py` (from Natron).
+    pub python: Utf8PathBuf,
+    /// Host node: `emcc` runs its JavaScript compiler with it at link time,
+    /// and `anubis run` runs the linked program with it.
+    pub node: Utf8PathBuf,
+    /// Directory of Emscripten's clang, `wasm-ld` and `llvm-ar`.
+    pub llvm_root: Utf8PathBuf,
+    /// Directory whose `bin/` holds Binaryen (`wasm-opt`, ...).
+    pub binaryen_root: Utf8PathBuf,
+}
+
 /// Python: the host interpreter and uv that run Python, plus what
 /// `py_extension` needs for the target platform.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -174,6 +194,10 @@ impl Toolchain {
 
     pub fn python(&self) -> anyhow::Result<&PyToolchain> {
         self.python.as_ref().ok_or_else(|| self.missing("python"))
+    }
+
+    pub fn emscripten(&self) -> anyhow::Result<&EmscriptenToolchain> {
+        self.emscripten.as_ref().ok_or_else(|| self.missing("emscripten"))
     }
 }
 
