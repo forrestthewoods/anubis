@@ -1406,9 +1406,10 @@ fn link_cc(
                 kb.field(cache.tool_identity(dsymutil)?);
             }
             if is_emcc {
-                // What runs `emcc` and what it runs: Python, node, and the
-                // LLVM and Binaryen it is configured with.
+                // What runs `emcc` and what it runs: its config, Python,
+                // node, and the LLVM and Binaryen it is configured with.
                 let em = ctx.get_toolchain()?.emscripten()?;
+                kb.field(super::emscripten::config_text(&ctx.anubis.root, em));
                 kb.field(cache.tool_identity(&em.python)?);
                 kb.field(cache.tool_identity(&em.node)?);
                 for install in cache.natron_installs_in_args(&[em.llvm_root.to_string(), em.binaryen_root.to_string()]) {

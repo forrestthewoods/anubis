@@ -24,7 +24,7 @@ const CONFIG_DIR: &str = ".anubis-out/emscripten";
 /// relative to it and resolved from the file's own location, so the text
 /// (and the link's cache key, which names the file by its hash) doesn't
 /// depend on where the workspace is.
-fn config_text(root: &Utf8Path, em: &EmscriptenToolchain) -> String {
+pub fn config_text(root: &Utf8Path, em: &EmscriptenToolchain) -> String {
     let path = |p: &Utf8Path| match p.strip_prefix(root) {
         Ok(rel) => format!("os.path.join(_root, {:?})", rel.to_owned().slash_fix().as_str()),
         Err(_) => format!("{:?}", p.to_owned().slash_fix().as_str()),
