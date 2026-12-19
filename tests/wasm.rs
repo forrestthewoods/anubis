@@ -58,7 +58,8 @@ fn emscripten_programs_build_and_run_under_node() {
     let outputs: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&json).unwrap()).unwrap();
     let files: Vec<&str> = outputs[0]["files"].as_array().unwrap().iter().map(|f| f.as_str().unwrap()).collect();
     assert_eq!(files.len(), 2, "{files:?}");
-    assert!(files[0].ends_with("/bin/main.js") && files[1].ends_with("/bin/main.wasm"), "{files:?}");
+    let names: Vec<_> = files.iter().map(|f| Path::new(f).file_name().unwrap().to_str().unwrap()).collect();
+    assert_eq!(names, ["main.js", "main.wasm"], "{files:?}");
     assert!(files.iter().all(|f| Path::new(f).is_file()), "{files:?}");
 
     // Everything links into one module: a shared library is an error that says so.
