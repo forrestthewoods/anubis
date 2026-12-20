@@ -96,9 +96,9 @@ pub struct CcBinary {
     /// Apple frameworks to link (`-framework X`); Mach-O targets only.
     #[serde(default)] pub frameworks: Vec<String>,
     /// Extra arguments for this binary's link, after the toolchain's
-    /// `linker_flags` and as the linker spells them (`-sMODULARIZE=1` for an
-    /// Emscripten target). A `RelPath` given as its own argument (`"--pre-js",
-    /// RelPath("pre.js")`) is a file the link reads: it is in the cache key.
+    /// `linker_flags` and spelled like them: as the linker takes them
+    /// (`-sMODULARIZE=1` for an Emscripten target). A file a flag names is
+    /// in the link's cache key (see `link_inputs`); name it with `RelPath`.
     #[serde(default)] pub linker_flags: Vec<String>,
     #[serde(default)] pub exe_name: Option<String>,
     /// Files the program reads at run time (Buck's `resources`), staged next
@@ -1169,8 +1169,18 @@ fn link_cc(
     let mut args: Vec<String> = Vec::new();
     let cc_toolchain = ctx.get_cc_toolchain(lang)?;
 
-    for flag in &cc_toolchain.linker_flags {
+    // The target's own flags follow the toolchain's, so they win (`-O1`
+    // after `-O2`), and are spelled the same way.
+    for flag in cc_toolchain.linker_flags.iter().chain(target_linker_flags) {
         if is_emcc {
+            // `emcc` runs Emscripten's `file_packager` launcher for these,
+            // which starts whatever `python3` it finds and writes into the
+            // install.
+            bail_loc_if!(
+                flag.starts_with("--embed-file") || flag.starts_with("--preload-file"),
+                "{}: {flag} isn't supported: it runs a Python Anubis doesn't control",
+                target.target_path()
+            );
             args.push(flag.clone());
         } else if let Some(stripped) = flag.strip_prefix("-Wl,") {
             // Split comma-separated flags that were passed through -Wl,
@@ -1364,8 +1374,6 @@ fn link_cc(
         args.push("-o".into());
         args.push(output_file.to_string());
     }
-    // Last, so the target's flags win over the toolchain's (`-O1` after `-O2`).
-    args.extend(target_linker_flags.iter().cloned());
 
     // `produced`: the link outputs this action actually has, so a PDB an
     // older link left in `link/` is never staged next to a newer exe.
@@ -1400,7 +1408,7 @@ fn link_cc(
     let cache = ctx.anubis.build_cache.as_ref();
     let cache_key = match cache {
         Some(cache) => {
-            let link_inputs = link_inputs(&args, flavor, &output_file, lib_overlay.as_deref());
+            let link_inputs = link_inputs(&ctx.anubis.root, &args, flavor, &output_file, lib_overlay.as_deref());
             let mut kb = cache.key_for_command("cc_link", linker, &args, None)?;
             if let Some((dsymutil, _)) = &dsym {
                 kb.field(cache.tool_identity(dsymutil)?);
@@ -1434,27 +1442,13 @@ fn link_cc(
     // Big links overflow Windows' 32K command line, so pass a response file.
     let response_file = ctx.anubis.out_dir(&ctx.mode, target, "link").join(format!("{name}.rsp"));
     ensure_directory(response_file.parent().unwrap().as_ref())?;
-    if is_msvc_linker {
-        // A PDB records every path lld-link is given, so give them relative
-        // to the workspace root, where it runs (#272).
+    if is_msvc_linker || is_emcc {
+        // A PDB records every path lld-link is given, and emcc's debug info
+        // and generated JavaScript name files as given, so give them
+        // relative to the workspace root, where the link runs (#272).
         let root = format!("{}/", ctx.anubis.root.clone().slash_fix());
-        let strip = |a: &String| match a.strip_prefix(&root) {
-            Some(rest) => rest.to_owned(),
-            None => a.replacen(&format!(":{root}"), ":", 1), // /OUT:<root>/..., /LIBPATH:<root>/...
-        };
-        let args: Vec<String> = args.iter().map(strip).collect();
-        write_response_file(&response_file, &args, true)?;
-    } else if is_emcc {
-        // Relative to the workspace root, where the link runs, so nothing
-        // emcc records (debug info, a source map) names the checkout.
-        let root = format!("{}/", ctx.anubis.root.clone().slash_fix());
-        let strip = |a: &String| match (a.strip_prefix(&root), a.strip_prefix("-L").and_then(|d| d.strip_prefix(&root))) {
-            (Some(rest), _) => rest.to_owned(),
-            (None, Some(dir)) => format!("-L{dir}"),
-            (None, None) => a.clone(),
-        };
-        let args: Vec<String> = args.iter().map(strip).collect();
-        write_response_file(&response_file, &args, false)?;
+        let args: Vec<String> = args.iter().map(|a| a.replacen(&root, "", 1)).collect();
+        write_response_file(&response_file, &args, is_msvc_linker)?;
     } else {
         write_response_file(&response_file, &args, false)?;
     }
@@ -1464,9 +1458,9 @@ fn link_cc(
         let output = if is_emcc {
             let em = ctx.get_toolchain()?.emscripten()?;
             let config = super::emscripten::config_file(&ctx.anubis.root, em)?;
-            // -E, -B: Python reads no PYTHON* variable (there are none) and
-            // writes no bytecode into the install.
-            let args = ["-E", "-B", linker.as_str(), "--em-config", config.as_str(), &format!("@{response_file}")];
+            // -E, -s, -B: Python reads no PYTHON* variable (there are none)
+            // or user site-packages, and writes no bytecode into the install.
+            let args = ["-E", "-s", "-B", linker.as_str(), "--em-config", config.as_str(), &format!("@{response_file}")];
             run_command_verbose(em.python.as_ref(), &args.map(String::from), verbose, &ctx.anubis.root)?
         } else {
             run_command_verbose(linker.as_ref(), &[format!("@{response_file}")], verbose, &ctx.anubis.root)?
@@ -1632,9 +1626,13 @@ fn check_runtime_file_names<'a>(
 /// Files a link reads, in command-line order: every argument that names an
 /// existing file, plus libraries given by name (`foo.lib`, `-lfoo`)
 /// resolved against the library search path the way the linker would.
+/// An argument names a file as a whole (`pre.js`), after its `=`
+/// (`--version-script=v.map`) or after `=@` (`-sEXPORTED_FUNCTIONS=@list`);
+/// a relative name is relative to `root`, where the link runs.
 /// With a `lib_overlay`, names resolve in any casing, as the linker's do.
 /// The output itself is excluded.
 fn link_inputs(
+    root: &Utf8Path,
     args: &[String],
     flavor: LinkerFlavor,
     output_file: &Utf8Path,
@@ -1660,11 +1658,13 @@ fn link_inputs(
 
     let mut inputs = Vec::new();
     for a in args {
-        let p = Utf8Path::new(a);
-        if p == output_file {
+        if Utf8Path::new(a) == output_file {
             continue;
-        } else if p.is_absolute() && p.is_file() {
-            inputs.push(p.to_owned());
+        }
+        let value = a.split_once('=').map_or(a.as_str(), |(_, v)| v.strip_prefix('@').unwrap_or(v));
+        let named = [a.as_str(), value].map(|p| root.join(p)); // `join` keeps an absolute path
+        if let Some(file) = named.into_iter().find(|p| p.is_file()) {
+            inputs.push(file);
         } else if is_msvc_linker && !a.starts_with('/') && !a.starts_with('-') && a.to_ascii_lowercase().ends_with(".lib") {
             // Names the overlay doesn't list (`sub/foo.lib`, a file written
             // after the listing) are looked up as written.
@@ -1762,8 +1762,28 @@ mod tests {
         let out = root.join("a.exe");
         let args: Vec<String> = [format!("/LIBPATH:{libs}"), "VENDOR.LIB".into(), "sub/foo.lib".into(), format!("/OUT:{out}")].into();
         assert_eq!(
-            link_inputs(&args, LinkerFlavor::Coff, &out, Some(&overlay)),
+            link_inputs(&root, &args, LinkerFlavor::Coff, &out, Some(&overlay)),
             [libs.join("Vendor.Lib"), libs.join("sub/foo.lib")]
+        );
+    }
+
+    /// A file a flag names is an input however the flag spells it.
+    #[test]
+    fn link_inputs_include_files_named_by_flags() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = Utf8PathBuf::from_path_buf(tmp.path().to_path_buf()).unwrap();
+        for name in ["pre.js", "v.map", "exports.txt", "abs.js"] {
+            std::fs::write(root.join(name), b"x").unwrap();
+        }
+        let out = root.join("a.js");
+        let abs = root.join("abs.js");
+        let args: Vec<String> = [
+            "--pre-js".into(), "pre.js".into(), "--version-script=v.map".into(), "-sEXPORTED_FUNCTIONS=@exports.txt".into(),
+            format!("--post-js={abs}"), "-sMODULARIZE=1".into(), "-o".into(), out.to_string(),
+        ].into();
+        assert_eq!(
+            link_inputs(&root, &args, LinkerFlavor::Emscripten, &out, None),
+            [root.join("pre.js"), root.join("v.map"), root.join("exports.txt"), abs]
         );
     }
 }

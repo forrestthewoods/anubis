@@ -60,20 +60,7 @@ pub fn config_text(root: &Utf8Path, em: &EmscriptenToolchain) -> String {
 /// Write the config for `em` (once: the file's name is a hash of its text)
 /// and return its path, for `emcc --em-config`.
 pub fn config_file(root: &Utf8Path, em: &EmscriptenToolchain) -> anyhow::Result<Utf8PathBuf> {
-    let text = config_text(root, em);
-    let hash: String = Sha256::digest(text.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
-    let dir = root.join(CONFIG_DIR);
-    let path = dir.join(format!("{hash}.config"));
-    // The name is the contents, so an existing file of the right size is it.
-    if std::fs::metadata(&path).map(|m| m.len()).ok() != Some(text.len() as u64) {
-        std::fs::create_dir_all(&dir).with_context(|| format!("creating {dir}"))?;
-        // Rename into place: other links may be writing the same file.
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-        let tmp = dir.join(format!("{hash}.{}.{nanos}.{:?}.tmp", std::process::id(), std::thread::current().id()));
-        std::fs::write(&tmp, &text).with_context(|| format!("writing {tmp}"))?;
-        std::fs::rename(&tmp, &path).with_context(|| format!("renaming {tmp} to {path}"))?;
-    }
-    Ok(path)
+    super::rule_utils::write_content_named(&root.join(CONFIG_DIR), &config_text(root, em), "config")
 }
 
 #[cfg(test)]
