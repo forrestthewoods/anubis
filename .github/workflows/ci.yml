@@ -53,8 +53,8 @@ jobs:
 
       - name: Workspace under a path with spaces (#196)
         run: |
-          # Like C:\Users\John Smith\...: every compile, archive, link and
-          # glibc path has a space in it. Toolchains are symlinks, so cp -a
+          # Like C:\Users\John Smith\...: every compile, archive and link
+          # path has a space in it. Toolchains are symlinks, so cp -a
           # keeps them cheap.
           WS="$RUNNER_TEMP/ws with space"
           mkdir -p "$WS"

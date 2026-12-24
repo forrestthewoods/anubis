@@ -8,7 +8,7 @@ namespace {
 
 int failed = 0;
 
-// A static destructor runs at exit (glibc's __cxa_atexit, via libc_nonshared).
+// A static destructor runs at exit (glibc's __cxa_atexit).
 struct AtExit {
     ~AtExit() { std::printf(failed ? "FAILED\n" : "ok\n"); }
 } at_exit;

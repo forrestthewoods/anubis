@@ -120,6 +120,16 @@ fn check(mode: &str) {
         .collect();
     assert!(exported.is_empty(), "{mode}: libthrower.so exports runtime symbols: {exported:?}");
 
+    // The glibc floor: no file (the executable, its shared libraries, the
+    // C++ runtime) needs a glibc newer than the stubs' 2.28.
+    for f in &files {
+        for s in symbols(f, "--dyn-syms").iter().filter(|s| !s.defined) {
+            let Some((_, v)) = s.name.split_once("@GLIBC_") else { continue };
+            let v: Vec<u32> = v.split('.').map(|n| n.parse().unwrap()).collect();
+            assert!(v <= vec![2, 28], "{mode}: {} needs {}", f.display(), s.name);
+        }
+    }
+
     if cfg!(target_os = "linux") {
         let out = run(&mut Command::new(exe));
         assert!(out.contains("ok"), "{mode}: {out}");

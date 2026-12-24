@@ -16,7 +16,7 @@
 //!   code. Read from `glibc/abilists`, Zig's table of every glibc release's
 //!   symbols ([`parse_abilists`]), written out as assembly and linked.
 //! - **The start files** (`start-2.33.S`, `abi-note.S`, `init.c`: `_start`
-//!   and the ABI note), linked first into every executable.
+//!   and the ABI note), linked into every executable.
 //! - **`libc_nonshared.a`**: the bits of glibc that are always linked
 //!   statically (`atexit`, the `stat` wrappers before 2.33, ...).
 //!
@@ -28,8 +28,8 @@
 //! The cache key holds every command line and the digest of `abilists`, but
 //! not the glibc sources and headers the compiles read (they write no `.d`):
 //! those are covered by the Natron install `glibc_dir` is in, whose
-//! fingerprint the key holds. A `glibc_dir` outside a Natron install would
-//! not see source edits.
+//! fingerprint the key holds, so a `glibc_dir` outside a Natron install is
+//! an error.
 
 use crate::anubis::{self, AnubisTarget};
 use crate::build_cache::{remove_outputs, ActionOutput, KeyBuilder};
@@ -427,8 +427,18 @@ fn build_glibc(rule: Arc<Glibc>, job: Job) -> anyhow::Result<JobOutcome> {
     let cache = ctx.anubis.build_cache.as_ref();
     let cache_key = match cache {
         Some(cache) => {
+            // The sources and headers the compiles read are covered only by
+            // this fingerprint (see the module comment).
+            let Some(install) = cache.natron_install_of(rule.glibc_dir.as_str()) else {
+                bail_loc!(
+                    "glibc {}: glibc_dir {} is not in a Natron install, so the build cache can't see edits to its sources",
+                    rule.target,
+                    rule.glibc_dir
+                );
+            };
             let mut kb = KeyBuilder::new("glibc");
             kb.field(GENERATOR_VERSION);
+            kb.field(install);
             for cmd in compiles.iter().chain(links.iter()) {
                 kb.field(cache.tool_identity(&cmd.tool)?);
                 kb.field((cmd.args.len() as u64).to_le_bytes());
