@@ -15,3 +15,6 @@ struct ThrowerError {
 };
 
 THROWER_API void thrower_throw(int value);
+
+// (2^100 + 7) % 3 == 2, with a builtin (__modti3) linked into the library.
+THROWER_API int thrower_modulo();

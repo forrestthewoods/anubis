@@ -2,6 +2,7 @@
 /.jj
 /toolchains/*
 !/toolchains/ANUBIS
+!/toolchains/anubis_builtins/
 **/bin
 **/build
 /.anubis-build

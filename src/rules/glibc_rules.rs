@@ -485,42 +485,23 @@ fn build_glibc(rule: Arc<Glibc>, job: Job) -> anyhow::Result<JobOutcome> {
     result()
 }
 
-/// Run independent commands in parallel; fail with the first failure.
+/// Run the commands in order, inside this job (so within `--workers`);
+/// stop at the first failure.
 fn run_all(cmds: &[Cmd], ctx: &JobContext) -> anyhow::Result<()> {
-    let root = &ctx.anubis.root;
-    let verbose = ctx.anubis.verbose_tools;
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(cmds.len().max(1));
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    // After a failure, start nothing new.
-    let failed = std::sync::atomic::AtomicBool::new(false);
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads)
-            .map(|_| {
-                scope.spawn(|| -> anyhow::Result<()> {
-                    loop {
-                        let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(cmd) = cmds.get(n) else { return Ok(()) };
-                        if failed.load(std::sync::atomic::Ordering::Relaxed) {
-                            return Ok(());
-                        }
-                        let output = run_command_verbose(cmd.tool.as_ref(), &cmd.args, verbose, root)?;
-                        if !output.status.success() {
-                            failed.store(true, std::sync::atomic::Ordering::Relaxed);
-                            bail_loc!(
-                                "glibc: {} failed [{}]\n  args: {}\n  stdout: {}\n  stderr: {}",
-                                cmd.tool,
-                                output.status,
-                                cmd.args.join(" "),
-                                String::from_utf8_lossy(&output.stdout),
-                                String::from_utf8_lossy(&output.stderr)
-                            );
-                        }
-                    }
-                })
-            })
-            .collect();
-        workers.into_iter().try_for_each(|w| w.join().map_err(|_| anyhow_loc!("glibc worker panicked"))?)
-    })
+    for cmd in cmds {
+        let output = run_command_verbose(cmd.tool.as_ref(), &cmd.args, ctx.anubis.verbose_tools, &ctx.anubis.root)?;
+        if !output.status.success() {
+            bail_loc!(
+                "glibc: {} failed [{}]\n  args: {}\n  stdout: {}\n  stderr: {}",
+                cmd.tool,
+                output.status,
+                cmd.args.join(" "),
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+    Ok(())
 }
 
 // ----------------------------------------------------------------------------
@@ -678,6 +659,9 @@ impl Abilists<'_> {
             let targets = r.uleb()?;
             let size = if objects { r.uleb()? } else { 0 };
             let lib_byte = r.byte()?;
+            if usize::from(lib_byte & 0x7f) >= self.libs.len() {
+                bail_loc!("symbol {name}: library index {} out of range", lib_byte & 0x7f);
+            }
             let last_inclusion = lib_byte & 0x80 != 0;
             let applies = usize::from(lib_byte & 0x7f) == lib_index && (targets >> target_index) & 1 != 0;
             loop {
@@ -727,6 +711,9 @@ impl Abilists<'_> {
                     )?;
                 }
             }
+        }
+        if let Some(name) = symbol {
+            bail_loc!("symbol {name}: section ends before its last inclusion");
         }
         Ok(())
     }
@@ -780,6 +767,36 @@ mod tests {
         let header = [1, b'c', 0, 1, 2, 0, 0, 1, b'x', 0];
         let abi = parse_abilists(&header).unwrap();
         assert!(abi.stubs("x", (2, 0, 0), &["c"]).is_err());
+    }
+
+    /// A one-library, one-version, one-target file with one function
+    /// inclusion (`lib`, `version` bytes) and no objects.
+    fn fixture(lib: u8, version: u8) -> Vec<u8> {
+        let mut d = vec![1, b'c', 0, 1, 2, 28, 0, 1, b'x', 0];
+        d.extend([1, 0]); // one function inclusion
+        d.extend(b"foo\0");
+        d.extend([1, lib, version]); // targets, library, version
+        d.extend([0, 0]); // no objects
+        d
+    }
+
+    #[test]
+    fn fixture_stubs() {
+        let data = fixture(0x80, 0x80);
+        let stubs = parse_abilists(&data).unwrap().stubs("x", (2, 28, 0), &["c"]).unwrap();
+        assert_eq!(stubs.version_script, "GLIBC_2.28 { };\n");
+        assert!(stubs.assembly[0].1.contains(".symver foo_2_28, foo@@GLIBC_2.28, remove"));
+    }
+
+    #[test]
+    fn malformed_inclusions_are_errors() {
+        let stubs = |data: Vec<u8>| parse_abilists(&data).unwrap().stubs("x", (2, 28, 0), &["c"]).map(|_| ());
+        // Library index 127 with one library.
+        assert!(stubs(fixture(0x80 | 127, 0x80)).is_err());
+        // Version index 5 with one version.
+        assert!(stubs(fixture(0x80, 0x80 | 5)).is_err());
+        // Not the last inclusion, but the section ends.
+        assert!(stubs(fixture(0, 0x80)).is_err());
     }
 
     #[test]

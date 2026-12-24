@@ -538,13 +538,16 @@ glibc(
 # atomics, __builtin_cpu_supports, ...), from LLVM's compiler-rt: the file
 # list LLVM's lib/builtins/CMakeLists.txt computes for x86_64 Linux, with
 # the generic files that x86_64/ and i386/ replace left out. Not a glob:
-# crtbegin.c, crtend.c and x86_64/chkstk.S must stay out. Two differences
-# from LLVM's default: gcc_personality_v0.c is left out (libunwind has it),
-# and atomic.c is in (LLVM leaves it to a shared libatomic; Zig's
-# compiler_rt had it too). Like Zig's, the atomics are hidden, so each
-# module has its own lock table: an atomic too big to be lock-free (over
-# 16 bytes) is not atomic between an executable and a .so. Unlike Zig's
-# compiler_rt, it defines no libm or mem functions (#337).
+# crtbegin.c, crtend.c and x86_64/chkstk.S must stay out. Differences from
+# LLVM's default: gcc_personality_v0.c is left out (libunwind has it);
+# atomic.c is in (LLVM leaves it to a shared libatomic; Zig's compiler_rt
+# had it too); and anubis_builtins/ adds the _Float16 <-> __int128
+# conversions clang calls but compiler-rt lacks. Like Zig's, the atomics are
+# hidden, so each module has its own lock table: an atomic operation that
+# falls back to a lock (16-byte ones included, without -mcx16) is not atomic
+# between an executable and a .so. Unlike Zig's compiler_rt, it defines no
+# libm or mem functions (#337). compiler_rt/ must be the compiler's LLVM
+# version (natron.toml): __builtin_cpu_supports reads its CPU tables.
 cc_static_library(
     name = "compiler_rt_builtins",
     lang = "c",
@@ -733,6 +736,9 @@ cc_static_library(
         "compiler_rt/lib/builtins/truncxfbf2.c",
         "compiler_rt/lib/builtins/truncsfbf2.c",
         "compiler_rt/lib/builtins/trunctfbf2.c",
+
+        # Not in compiler-rt: _Float16 <-> __int128 (__floattihf, ...)
+        "anubis_builtins/float16_int128.c",
     ]),
     # LLVM's flags for builtins; -O2 in every mode, like Zig's runtime.
     private_compiler_flags = [

@@ -153,15 +153,16 @@ deploy_dir = "compiler_rt"
 provider   = "github"
 [toolchain.options]
 repo         = "llvm/llvm-project"
-# Stays on 21.1.6: LLVM stopped publishing per-project source tarballs
-# (23.x has only the 179 MB llvm-project one). The builtins don't need to
-# match the compiler's version, with one exception: __builtin_cpu_supports
-# reports CPU features newer than 21's (index > FEATURE_MOVRS) as absent.
-tag          = "llvmorg-21.1.6"
-version      = "21.1.6"
-asset        = "compiler-rt-21.1.6.src.tar.xz"
-strip_prefix = "compiler-rt-21.1.6.src"
-sha256       = "bdd904f3aac9f4c4424f3440aff498cc04d66f243e37156b6d167ffb7b599f89"
+# Must match the LLVM pin: clang reads __cpu_model/__cpu_features2 with its
+# own feature and CPU numbering, which compiler-rt's cpu_model/x86.c fills in,
+# and the numbering changes between releases. LLVM no longer publishes a
+# compiler-rt tarball, so this takes compiler-rt/ out of the llvm-project one
+# (the rest isn't extracted).
+tag          = "llvmorg-23.1.5"
+version      = "23.1.5"
+asset        = "llvm-project-23.1.5.src.tar.xz"
+strip_prefix = "llvm-project-23.1.5.src/compiler-rt"
+sha256       = "fb50b1eac93ddeb3aa8dab4cfe324dff74f4a9c2bdee6160c9e36188f8d06a6e"
 
 # === MSVC CRT + Windows SDK (Windows targets, from any host) =============
 [[toolchain]]
