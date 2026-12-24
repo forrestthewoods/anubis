@@ -1,0 +1,13 @@
+# WebAssembly with Emscripten: build in //mode:web_dev or //mode:web_release.
+# The link writes main.js and main.wasm; `anubis run` runs main.js with node.
+cc_binary(
+    name = "main",
+    lang = "cpp",
+    srcs = [ RelPath("main.cpp") ],
+    # emcc settings are per program, so they are the target's.
+    linker_flags = [
+        "-sENVIRONMENT=node",
+        "-sEXIT_RUNTIME=1",
+        "--pre-js", RelPath("pre.js"),
+    ],
+)

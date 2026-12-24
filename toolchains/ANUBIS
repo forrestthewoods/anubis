@@ -28,6 +28,54 @@ llvm_archiver = select(
     }
 )
 
+# Emscripten targets (WebAssembly for browsers and node) compile with
+# Emscripten's own clang, the LLVM that release is built and tested with,
+# and link through its `emcc` driver (src/rules/emscripten.rs).
+emscripten_c_compiler = select(
+    (build_platform, build_arch) => {
+        (windows, x64) = RelPath("emscripten/bin/clang.exe"),
+        (linux, x64) = RelPath("emscripten/bin/clang"),
+        (macos, arm64) = RelPath("emscripten/bin/clang"),
+    }
+)
+
+emscripten_cpp_compiler = select(
+    (build_platform, build_arch) => {
+        (windows, x64) = RelPath("emscripten/bin/clang++.exe"),
+        (linux, x64) = RelPath("emscripten/bin/clang++"),
+        (macos, arm64) = RelPath("emscripten/bin/clang++"),
+    }
+)
+
+emscripten_archiver = select(
+    (build_platform, build_arch) => {
+        (windows, x64) = RelPath("emscripten/bin/llvm-ar.exe"),
+        (linux, x64) = RelPath("emscripten/bin/llvm-ar"),
+        (macos, arm64) = RelPath("emscripten/bin/llvm-ar"),
+    }
+)
+
+# What `emcc -c -v` puts on clang's include path, in its order, after
+# libc++ for C++.
+emscripten_c_system_include_dirs = [
+    RelPath("emscripten/emscripten/cache/sysroot/include/fakesdl"),
+    RelPath("emscripten/emscripten/cache/sysroot/include/compat"),
+]
+
+emscripten_c_system_include_dirs_tail = [
+    RelPath("emscripten/lib/clang/22/include"),
+    RelPath("emscripten/emscripten/cache/sysroot/include"),
+]
+
+# The interpreter that runs Python on this machine (python-build-standalone).
+host_python = select(
+    (build_platform, build_arch) => {
+        (windows, x64) = RelPath("python/windows_x64/python.exe"),
+        (linux, x64) = RelPath("python/linux_x64/bin/python3.12"),
+        (macos, arm64) = RelPath("python/macos_arm64/bin/python3.12"),
+    }
+)
+
 # Compiler flags for both C and C++ (CPU, target, build type), after each
 # compiler's own.
 cc_common_compiler_flags = select(
@@ -44,9 +92,25 @@ cc_common_compiler_flags = select(
             "-mavx",
         ],
         (arm64) = [],
+        (wasm32) = [
+            "-msimd128",                    # WebAssembly SIMD: every current browser and node
+        ],
     }
 ) + select(
     (target_platform, target_arch) => {
+        # The flags `emcc -c -v` shows for Emscripten 4.0.19 with
+        # -fwasm-exceptions (its -DEMSCRIPTEN is in `defines`, its include
+        # dirs in `system_include_dirs`). One exception model for every
+        # object and the link: native WebAssembly exceptions, which also
+        # carry setjmp/longjmp.
+        (emscripten, wasm32) = [
+            "-target", "wasm32-unknown-emscripten",
+            "-fwasm-exceptions",
+            "-mllvm", "-combiner-global-alias-analysis=false",
+            "-mllvm", "-wasm-enable-sjlj",
+            "-mllvm", "-wasm-use-legacy-eh",
+            "-mllvm", "-disable-lsr",
+        ],
         (windows, x64) = [
             "-target", "x86_64-pc-windows-msvc",
             "-mno-incremental-linker-compatible",  # no timestamp in .obj: reproducible, cache-shareable
@@ -91,6 +155,16 @@ cc_common_compiler_flags = select(
 
 cc_linker_flags = select(
     (target_platform, target_arch) => {
+        # Arguments to `emcc`, a compiler driver: the optimization level
+        # here also decides how the JavaScript and the module are optimized.
+        (emscripten, wasm32) = [
+            "-fwasm-exceptions",
+        ] + select(
+            (build_type) => {
+                (debug) = [ "-O0", "-g" ],
+                (release) = [ "-O2" ],
+            }
+        ),
         (windows, x64) = [
             "-Wl,/DEBUG",  # generate PDB file
             "-Wl,/Brepro",  # no timestamp in .exe/.dll/.pdb: reproducible
@@ -129,6 +203,7 @@ cc_library_dirs = select(
         (linux, x64) = [
         ],
         (macos, arm64) = [],
+        (emscripten, wasm32) = [],
     }
 )
 
@@ -223,14 +298,25 @@ toolchain(
     ),
     c = CcToolchain(
         compiler = select(
-            (build_platform, build_arch) => {
-                (windows, x64) = RelPath("llvm/bin/clang.exe"),
-                (linux, x64) = RelPath("llvm/bin/clang"),
-                (macos, arm64) = RelPath("llvm/bin/clang"),
+            (target_platform, build_platform, build_arch) => {
+                (emscripten, _, _) = emscripten_c_compiler,
+                (_, windows, x64) = RelPath("llvm/bin/clang.exe"),
+                (_, linux, x64) = RelPath("llvm/bin/clang"),
+                (_, macos, arm64) = RelPath("llvm/bin/clang"),
             }
         ),
-        linker = llvm_linker,
-        archiver = llvm_archiver,
+        linker = select(
+            (target_platform) => {
+                (emscripten) = RelPath("emscripten/emscripten/emcc.py"),
+                default = llvm_linker,
+            }
+        ),
+        archiver = select(
+            (target_platform) => {
+                (emscripten) = emscripten_archiver,
+                default = llvm_archiver,
+            }
+        ),
         compiler_flags = [
             # strip away most clang defaults
             "-nostdinc",
@@ -250,6 +336,8 @@ toolchain(
                 (linux, x64) = [],
                 # libSystem: libc, libm, pthreads, the C++ ABI and unwinder.
                 (macos, arm64) = [ "System" ],
+                # emcc links its system libraries itself.
+                (emscripten, wasm32) = [],
             }
         ),
         system_include_dirs = select(
@@ -260,6 +348,7 @@ toolchain(
                     RelPath("llvm/lib/clang/23/include"),
                     RelPath("macos_sdk/usr/include"),
                 ],
+                (emscripten, wasm32) = emscripten_c_system_include_dirs + emscripten_c_system_include_dirs_tail,
             }
         ),
         system_framework_dirs = cc_system_framework_dirs,
@@ -278,6 +367,9 @@ toolchain(
                     "UNICODE",
                     "_UNICODE",
                 ],
+
+                # emscripten: emcc's own define (clang sets __EMSCRIPTEN__)
+                (emscripten, _, _) = [ "EMSCRIPTEN" ],
 
                 # linux
                 (linux, x64, _) = [
@@ -300,14 +392,25 @@ toolchain(
     ),
     cpp = CcToolchain(
         compiler = select(
-            (build_platform, build_arch) => {
-                (windows, x64) = RelPath("llvm/bin/clang++.exe"),
-                (linux, x64) = RelPath("llvm/bin/clang++"),
-                (macos, arm64) = RelPath("llvm/bin/clang++"),
+            (target_platform, build_platform, build_arch) => {
+                (emscripten, _, _) = emscripten_cpp_compiler,
+                (_, windows, x64) = RelPath("llvm/bin/clang++.exe"),
+                (_, linux, x64) = RelPath("llvm/bin/clang++"),
+                (_, macos, arm64) = RelPath("llvm/bin/clang++"),
             }
         ),
-        linker = llvm_linker,
-        archiver = llvm_archiver,
+        linker = select(
+            (target_platform) => {
+                (emscripten) = RelPath("emscripten/emscripten/em++.py"),
+                default = llvm_linker,
+            }
+        ),
+        archiver = select(
+            (target_platform) => {
+                (emscripten) = emscripten_archiver,
+                default = llvm_archiver,
+            }
+        ),
         compiler_flags = [
             # c++
             "-std=c++20",
@@ -356,6 +459,9 @@ toolchain(
                     RelPath("llvm/lib/clang/23/include"),
                     RelPath("macos_sdk/usr/include"),
                 ],
+                (emscripten, wasm32) = emscripten_c_system_include_dirs + [
+                    RelPath("emscripten/emscripten/cache/sysroot/include/c++/v1"),
+                ] + emscripten_c_system_include_dirs_tail,
             }
         ),
         system_framework_dirs = cc_system_framework_dirs,
@@ -374,6 +480,9 @@ toolchain(
                     "UNICODE",
                     "_UNICODE",
                 ],
+
+                # emscripten: emcc's own define (clang sets __EMSCRIPTEN__)
+                (emscripten, _, _) = [ "EMSCRIPTEN" ],
 
                 # linux
                 (linux, x64, _) = [
@@ -440,15 +549,21 @@ toolchain(
             }
         ),
     ),
-    python = PyToolchain(
-        interpreter = select(
+    emscripten = EmscriptenToolchain(
+        python = host_python,
+        node = select(
             (build_platform, build_arch) => {
-                (windows, x64) = RelPath("python/windows_x64/python.exe"),
-                (linux, x64) = RelPath("python/linux_x64/bin/python3.12"),
-                # Not installed yet: Python rules don't run on a macOS host.
-                (macos, arm64) = RelPath("python/macos_arm64/bin/python3.12"),
+                (windows, x64) = RelPath("node/node.exe"),
+                (linux, x64) = RelPath("node/bin/node"),
+                (macos, arm64) = RelPath("node/bin/node"),
             }
         ),
+        llvm_root = RelPath("emscripten/bin"),
+        binaryen_root = RelPath("emscripten"),
+    ),
+    python = PyToolchain(
+        # On a macOS host only Emscripten links use it: Python rules don't run there yet.
+        interpreter = host_python,
         uv = select(
             (build_platform, build_arch) => {
                 (windows, x64) = RelPath("uv/uv.exe"),
@@ -471,6 +586,8 @@ toolchain(
                 (linux, x64) = ".cpython-312-x86_64-linux-gnu.so",
                 # macOS targets: `py_extension` isn't supported yet (the link fails with a clear error).
                 (macos, arm64) = ".cpython-312-darwin.so",
+                # No Python extensions for Emscripten targets.
+                (emscripten, wasm32) = "",
             }
         ),
         # The Python of `python_headers`; on Linux also the glibc version of
@@ -480,6 +597,7 @@ toolchain(
                 (windows, x64) = "cp312-cp312-win_amd64",
                 (linux, x64) = "cp312-cp312-manylinux_2_28_x86_64",
                 (macos, arm64) = "cp312-cp312-macosx_13_0_arm64",
+                (emscripten, wasm32) = "",
             }
         ),
         headers = Target("//toolchains:python_headers"),

@@ -3,6 +3,7 @@
 //! This module contains all the build rule implementations:
 //! - `cc_rules`: C/C++ compilation rules. Use `cc_binary` and `cc_static_library`
 //!   with an explicit `lang` field set to "c" or "cpp" to select the toolchain.
+//! - `emscripten`: the config file an Emscripten link runs `emcc` with
 //! - `declared_headers`: header lists, their cache key and the `.d` check
 //! - `lib_overlay`: case-insensitive library lookup for Windows links on case-sensitive hosts
 //! - `cmd_rules`: Command rules for running tools (anubis_cmd)
@@ -19,6 +20,7 @@ pub mod apple_rules;
 pub mod declared_headers;
 pub mod cc_rules;
 pub mod cmd_rules;
+pub mod emscripten;
 pub mod ifs_rules;
 pub mod lib_overlay;
 pub mod nasm_rules;
