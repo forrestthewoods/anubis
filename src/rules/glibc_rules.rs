@@ -24,6 +24,12 @@
 //! not the C toolchain's: glibc's sources need their own include order,
 //! `-O2` and no `-DSHARED`. One cached action, shared by every mode that
 //! resolves the rule the same way. Only x86_64 Linux is supported.
+//!
+//! The cache key holds every command line and the digest of `abilists`, but
+//! not the glibc sources and headers the compiles read (they write no `.d`):
+//! those are covered by the Natron install `glibc_dir` is in, whose
+//! fingerprint the key holds. A `glibc_dir` outside a Natron install would
+//! not see source edits.
 
 use crate::anubis::{self, AnubisTarget};
 use crate::build_cache::{remove_outputs, ActionOutput, KeyBuilder};
@@ -475,6 +481,8 @@ fn run_all(cmds: &[Cmd], ctx: &JobContext) -> anyhow::Result<()> {
     let verbose = ctx.anubis.verbose_tools;
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(cmds.len().max(1));
     let next = std::sync::atomic::AtomicUsize::new(0);
+    // After a failure, start nothing new.
+    let failed = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|scope| {
         let workers: Vec<_> = (0..threads)
             .map(|_| {
@@ -482,8 +490,12 @@ fn run_all(cmds: &[Cmd], ctx: &JobContext) -> anyhow::Result<()> {
                     loop {
                         let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some(cmd) = cmds.get(n) else { return Ok(()) };
+                        if failed.load(std::sync::atomic::Ordering::Relaxed) {
+                            return Ok(());
+                        }
                         let output = run_command_verbose(cmd.tool.as_ref(), &cmd.args, verbose, root)?;
                         if !output.status.success() {
+                            failed.store(true, std::sync::atomic::Ordering::Relaxed);
                             bail_loc!(
                                 "glibc: {} failed [{}]\n  args: {}\n  stdout: {}\n  stderr: {}",
                                 cmd.tool,

@@ -31,7 +31,8 @@ fn run(cmd: &mut Command) -> String {
 
 /// The files `anubis build --outputs-json` lists for the target in `mode`.
 fn build(mode: &str) -> Vec<PathBuf> {
-    let json = std::env::temp_dir().join(format!("anubis_linux_runtime_{}.json", std::process::id()));
+    let name = mode.trim_start_matches("//mode:");
+    let json = std::env::temp_dir().join(format!("anubis_linux_runtime_{}_{name}.json", std::process::id()));
     run(Command::new(env!("CARGO_BIN_EXE_anubis")).current_dir(root()).args([
         "build",
         "--no-tui",
@@ -125,14 +126,10 @@ fn check(mode: &str) {
     }
 }
 
+/// One test, so the two builds don't run at once in the same workspace.
 #[test]
 #[ignore]
-fn linux_runtime_dynamic() {
+fn linux_runtime() {
     check("//mode:linux_dev");
-}
-
-#[test]
-#[ignore]
-fn linux_runtime_static() {
     check("//mode:linux_dev_static");
 }

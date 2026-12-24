@@ -768,6 +768,7 @@ libcxx_flags = [
     "-Wno-suggest-override",
 ]
 libcxx_defines = [
+    "NDEBUG",
     "_LIBCPP_BUILDING_LIBRARY",
     "_LIBCXXABI_BUILDING_LIBRARY",
     "LIBCXX_BUILDING_LIBCXXABI",
@@ -831,7 +832,8 @@ cc_shared_library(
 
 # The static C++ runtime (runtime_linkage = "static"), linked into each
 # module. Hidden like Zig's libc++.a, so a shared library doesn't export
-# the copy it carries.
+# the copy it carries; as in Zig's, the global operator new/delete stay
+# visible.
 cc_static_library(
     name = "anubis_cxx_static",
     lang = "cpp",
