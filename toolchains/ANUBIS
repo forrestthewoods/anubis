@@ -1,6 +1,6 @@
 # Toolchain binaries are installed into this directory from natron.toml at
 # the repo root (`anubis install-toolchains`). The layout is the same on
-# every host: llvm/, zig/, nasm/, msvc/, windows_kits/.
+# every host: llvm/, zig/, compiler_rt/, nasm/, msvc/, windows_kits/.
 
 # Shared values: what the C and C++ toolchains (and others below) have in
 # common, written once. A bare name further down stands for the value
@@ -538,7 +538,12 @@ glibc(
 # atomics, __builtin_cpu_supports, ...), from LLVM's compiler-rt: the file
 # list LLVM's lib/builtins/CMakeLists.txt computes for x86_64 Linux, with
 # the generic files that x86_64/ and i386/ replace left out. Not a glob:
-# crtbegin.c, crtend.c and x86_64/chkstk.S must stay out. Unlike Zig's
+# crtbegin.c, crtend.c and x86_64/chkstk.S must stay out. Two differences
+# from LLVM's default: gcc_personality_v0.c is left out (libunwind has it),
+# and atomic.c is in (LLVM leaves it to a shared libatomic; Zig's
+# compiler_rt had it too). Like Zig's, the atomics are hidden, so each
+# module has its own lock table: an atomic too big to be lock-free (over
+# 16 bytes) is not atomic between an executable and a .so. Unlike Zig's
 # compiler_rt, it defines no libm or mem functions (#337).
 cc_static_library(
     name = "compiler_rt_builtins",
@@ -661,7 +666,7 @@ cc_static_library(
         "compiler_rt/lib/builtins/umodsi3.c",
         "compiler_rt/lib/builtins/umodti3.c",
 
-        # Added to GENERIC_SOURCES on Linux
+        # Added to GENERIC_SOURCES on Linux (atomic.c: see above)
         "compiler_rt/lib/builtins/emutls.c",
         "compiler_rt/lib/builtins/enable_execute_stack.c",
         "compiler_rt/lib/builtins/eprintf.c",
@@ -825,7 +830,7 @@ cc_shared_library(
     lang = "c",
     srcs = libunwind_srcs,
     private_compiler_flags = libunwind_flags,
-    private_defines = [ "_LIBUNWIND_IS_NATIVE_ONLY" ],
+    private_defines = [ "_LIBUNWIND_IS_NATIVE_ONLY", "NDEBUG" ],
     private_include_dirs = [ RelPath("zig/lib/libunwind/include") ],
     private_headers = libunwind_headers,
 )
@@ -854,7 +859,7 @@ cc_static_library(
         "-fvisibility-inlines-hidden",
         "-fvisibility-global-new-delete=force-hidden",
     ],
-    private_defines = [ "_LIBUNWIND_IS_NATIVE_ONLY", "_LIBUNWIND_HIDE_SYMBOLS" ],
+    private_defines = [ "_LIBUNWIND_IS_NATIVE_ONLY", "_LIBUNWIND_HIDE_SYMBOLS", "NDEBUG" ],
     private_include_dirs = [ RelPath("zig/lib/libunwind/include") ],
     private_headers = libunwind_headers,
 )

@@ -643,7 +643,8 @@ impl BuildCache {
         out.into_iter().collect()
     }
 
-    fn natron_install_of(&self, path: &str) -> Option<String> {
+    /// Fingerprint of the Natron install `path` is in, if any. Memoized.
+    pub fn natron_install_of(&self, path: &str) -> Option<String> {
         if let Some(v) = self.arg_installs.get(path) {
             return v.clone();
         }
