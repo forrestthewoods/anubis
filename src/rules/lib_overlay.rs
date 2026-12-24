@@ -158,20 +158,7 @@ fn write_overlay(root: &Utf8Path, out_dir: &Utf8Path, library_dirs: &[Utf8PathBu
         }
     }
     let text = overlay_text(root, &dirs);
-    let hash: String = Sha256::digest(text.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
-    let path = out_dir.join(format!("{hash}.yaml"));
-    // The name is the contents, so an existing file of the right size is it.
-    if std::fs::metadata(&path).map(|m| m.len()).ok() != Some(text.len() as u64) {
-        std::fs::create_dir_all(out_dir).with_context(|| format!("creating {out_dir}"))?;
-        // Rename into place: other links, and other Anubis processes, may
-        // be writing the same file.
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
-        let tmp = out_dir.join(format!("{hash}.{}.{n}.{nanos}.tmp", std::process::id()));
-        std::fs::write(&tmp, &text).with_context(|| format!("writing {tmp}"))?;
-        std::fs::rename(&tmp, &path).with_context(|| format!("renaming {tmp} to {path}"))?;
-    }
+    let path = super::rule_utils::write_content_named(out_dir, &text, "yaml")?;
     Ok(LibOverlay { path, dirs })
 }
 

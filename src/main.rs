@@ -533,7 +533,17 @@ fn run(
 
     // The program inherits the user's environment. Only build tools get an
     // empty one (`run_command_verbose`).
-    let status = std::process::Command::new(&exe_path).args(&args.args).status()?;
+    // An Emscripten program is JavaScript: the toolchain's node runs it.
+    let mode_obj = anubis.get_mode(&mode)?;
+    let mut command = if mode_obj.target_platform() == "emscripten" {
+        let tc = anubis.get_toolchain(&mode_obj, &toolchain)?;
+        let mut node = std::process::Command::new(&tc.emscripten()?.node);
+        node.arg(&exe_path);
+        node
+    } else {
+        std::process::Command::new(&exe_path)
+    };
+    let status = command.args(&args.args).status()?;
 
     if !status.success() {
         let code = status.code().unwrap_or(-1);

@@ -105,3 +105,26 @@ mode(
         runtime_linkage = "dynamic",
     },
 )
+
+# WebAssembly for browsers and node, built with Emscripten. Everything links
+# statically into one module, so runtime_linkage is always static.
+
+mode(
+    name = "web_dev",
+    vars = {
+        target_platform = "emscripten",
+        target_arch = "wasm32",
+        build_type = "debug",
+        runtime_linkage = "static",
+    },
+)
+
+mode(
+    name = "web_release",
+    vars = {
+        target_platform = "emscripten",
+        target_arch = "wasm32",
+        build_type = "release",
+        runtime_linkage = "static",
+    },
+)

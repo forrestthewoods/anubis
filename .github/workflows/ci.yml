@@ -85,6 +85,9 @@ jobs:
       - name: A build with nothing to do does nothing (no writes, hashes or tool runs)
         run: cargo test --release --test noop_build -- --ignored
 
+      - name: WebAssembly samples (Emscripten link, run under node)
+        run: cargo test --release --test wasm -- --ignored
+
       - name: Run Linux samples
         run: |
           # simple_cpp is a memory benchmark (minutes of subprocesses); build only.
@@ -346,6 +349,9 @@ jobs:
       - name: A build with nothing to do does nothing (no writes, hashes or tool runs)
         run: cargo test --release --test noop_build -- --ignored
 
+      - name: WebAssembly samples (Emscripten link, run under node)
+        run: cargo test --release --test wasm -- --ignored
+
   # Windows host: native Windows builds plus Linux cross-compiles.
   windows:
     runs-on: windows-latest
@@ -370,6 +376,11 @@ jobs:
         timeout-minutes: 20
         shell: bash
         run: cargo test --release --test noop_build -- --ignored
+
+      - name: WebAssembly samples (Emscripten link, run under node)
+        timeout-minutes: 20
+        shell: bash
+        run: cargo test --release --test wasm -- --ignored
 
       - name: Build the samples for every target
         timeout-minutes: 20
