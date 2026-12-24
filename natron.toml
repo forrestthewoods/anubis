@@ -52,40 +52,21 @@ asset        = "LLVM-23.1.5-macOS-ARM64.tar.xz"
 strip_prefix = "LLVM-23.1.5-macOS-ARM64"
 sha256       = "aba592b4a15e8f90c634c5367b51ec8418b8bcd2829865db331a17dc9418dcff"
 
-# === Zig (bundled glibc + libc++ for Linux targets) =======================
-# To bump: take `tarball` and `shasum` for each platform from
-# https://ziglang.org/download/index.json (check the shasum against the
-# downloaded file and its .minisig), and the archive name minus its extension
-# as strip_prefix.
+# === Zig's lib/ (glibc data, headers and sources; libc++ sources) ========
+# Only data and sources: Anubis runs no Zig executable (the `glibc` rule and
+# the C++ runtime targets in toolchains/ANUBIS build from them), so every
+# host installs the same source tarball. To bump: take `src.tarball` and
+# `src.shasum` from https://ziglang.org/download/index.json (check the shasum
+# against the downloaded file and its .minisig), and the archive name minus
+# its extension as strip_prefix.
 [[toolchain]]
-name       = "zig_windows"
+name       = "zig"
 deploy_dir = "zig"
 provider   = "url"
-hosts      = ["windows-x64"]
 [toolchain.options]
-url          = "https://ziglang.org/download/0.15.2/zig-x86_64-windows-0.15.2.zip"
-strip_prefix = "zig-x86_64-windows-0.15.2"
-sha256       = "3a0ed1e8799a2f8ce2a6e6290a9ff22e6906f8227865911fb7ddedc3cc14cb0c"
-
-[[toolchain]]
-name       = "zig_linux"
-deploy_dir = "zig"
-provider   = "url"
-hosts      = ["linux-x64"]
-[toolchain.options]
-url          = "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz"
-strip_prefix = "zig-x86_64-linux-0.15.2"
-sha256       = "02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239"
-
-[[toolchain]]
-name       = "zig_macos"
-deploy_dir = "zig"
-provider   = "url"
-hosts      = ["macos-arm64"]
-[toolchain.options]
-url          = "https://ziglang.org/download/0.15.2/zig-aarch64-macos-0.15.2.tar.xz"
-strip_prefix = "zig-aarch64-macos-0.15.2"
-sha256       = "3cc2bab367e185cdfb27501c4b30b1b0653c28d9f73df8dc91488e66ece5fa6b"
+url          = "https://ziglang.org/download/0.15.2/zig-0.15.2.tar.xz"
+strip_prefix = "zig-0.15.2"
+sha256       = "d9b30c7aa983fcff5eed2084d54ae83eaafe7ff3a84d8fb754d854165a6e521c"
 
 # === NASM ================================================================
 # nasm.us ships no Linux binaries, so Linux takes Debian's build of the same
@@ -161,10 +142,11 @@ urls           = [
   "https://swcdn.apple.com/content/downloads/09/08/047-91568-A_Y1CFZWQCD4/4xekpyz43i26dbp4enxfro8eb1q7wiujh5/CLTools_macOSNMOS_SDK.pkg",
 ]
 
-# compiler-rt sources, for the few darwin builtins Apple's linker would pull
-# from libclang_rt.osx.a (e.g. `__isPlatformVersionAtLeast` behind
-# `@available`). toolchains/ANUBIS builds them as a small static library for
-# each macOS target, so no host needs a macOS LLVM build.
+# compiler-rt sources: the builtins every Linux link gets
+# (//toolchains:compiler_rt_builtins), and the few darwin builtins Apple's
+# linker would pull from libclang_rt.osx.a (e.g. `__isPlatformVersionAtLeast`
+# behind `@available`). Built as ordinary static libraries in
+# toolchains/ANUBIS, so no host needs a target LLVM build.
 [[toolchain]]
 name       = "compiler_rt_src"
 deploy_dir = "compiler_rt"
@@ -172,8 +154,9 @@ provider   = "github"
 [toolchain.options]
 repo         = "llvm/llvm-project"
 # Stays on 21.1.6: LLVM stopped publishing per-project source tarballs
-# (23.x has only the 179 MB llvm-project one), and os_version_check.c is
-# plain C that doesn't need to match the compiler's version.
+# (23.x has only the 179 MB llvm-project one). The builtins don't need to
+# match the compiler's version, with one exception: __builtin_cpu_supports
+# reports CPU features newer than 21's (index > FEATURE_MOVRS) as absent.
 tag          = "llvmorg-21.1.6"
 version      = "21.1.6"
 asset        = "compiler-rt-21.1.6.src.tar.xz"

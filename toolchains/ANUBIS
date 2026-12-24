@@ -165,8 +165,8 @@ windows_system_include_dirs = [
 
 # The glibc version the headers describe. Zig's features.h leaves
 # __GLIBC_MINOR__ to the command line (Zig passes it per target); without it
-# the headers act like glibc 2.0 (#330). Must match `glibc_version` of the
-# `zig_glibc` targets below, which build the stub libraries.
+# the headers act like glibc 2.0 (#330). Must match `glibc_version` of
+# `//toolchains:glibc` below, which builds the stub libraries.
 glibc_minor_define = "__GLIBC_MINOR__=28"
 
 # The C toolchain's Linux include dirs. C++ uses them too, after libc++.
@@ -187,6 +187,11 @@ linux_c_system_include_dirs = [
     RelPath("zig/lib/libc/glibc/sysdeps/generic"),
     RelPath("zig/lib/libc/glibc/sysdeps/unix/sysv/linux"),
 ]
+
+# What every Linux link gets, after its own libraries (Zig's order): glibc
+# (stubs, libc_nonshared.a, start files) and the compiler's builtins. The C++
+# toolchain puts its runtime in front.
+linux_c_runtime = Targets([ "//toolchains:glibc", "//toolchains:compiler_rt_builtins" ])
 
 cc_system_framework_dirs = select(
     (target_platform) => {
@@ -292,7 +297,7 @@ toolchain(
         exe_deps = select(
             (target_platform, target_arch, runtime_linkage) => {
                 (windows, x64, dynamic) = Targets([ "//toolchains:msvc_crt" ]),
-                (linux, x64, _) = Targets([ "//toolchains:glibc_c" ]),
+                (linux, x64, _) = linux_c_runtime,
                 (macos, arm64, _) = Targets([ "//toolchains:darwin_builtins" ]),
                 default = [],
             }
@@ -413,9 +418,9 @@ toolchain(
                 # libc++ + libc++abi and libunwind as shared libraries, so
                 # every module shares one copy (typeinfo, exception handling,
                 # allocator). Built below from Zig's sources.
-                (linux, x64, dynamic) = Targets([ "//toolchains:glibc_c", "//toolchains:anubis_cxx", "//toolchains:anubis_unwind" ]),
-                # Zig's static libc++.a etc., linked into each module.
-                (linux, x64, static) = Targets([ "//toolchains:glibc_cpp" ]),
+                (linux, x64, dynamic) = Targets([ "//toolchains:anubis_cxx", "//toolchains:anubis_unwind" ]) + linux_c_runtime,
+                # The same, as static libraries linked into each module.
+                (linux, x64, static) = Targets([ "//toolchains:anubis_cxx_static", "//toolchains:anubis_unwind_static" ]) + linux_c_runtime,
                 (macos, arm64, _) = Targets([ "//toolchains:darwin_builtins" ]),
                 (windows, x64, dynamic) = Targets([ "//toolchains:msvc_crt", "//toolchains:msvc_cxx_crt" ]),
                 default = [],
@@ -474,7 +479,7 @@ toolchain(
             }
         ),
         # The Python of `python_headers`; on Linux also the glibc version of
-        # the `zig_glibc` targets below.
+        # `//toolchains:glibc` below.
         wheel_tag = select(
             (target_platform, target_arch) => {
                 (windows, x64) = "cp312-cp312-win_amd64",
@@ -484,58 +489,12 @@ toolchain(
         ),
         headers = Target("//toolchains:python_headers"),
     ),
-    zig = ZigToolchain(
-        compiler = select(
-            (build_platform, build_arch) => {
-                (windows, x64) = RelPath("zig/zig.exe"),
-                (linux, x64) = RelPath("zig/zig"),
-                (macos, arm64) = RelPath("zig/zig"),
-            }
-        ),
-    ),
 )
 
 glibc_target_triple = select(
     (target_platform, target_arch) => {
         (linux, x64) = "x86_64-linux-gnu",
     }
-)
-
-# The C libraries both `zig_glibc` targets expect Zig to link.
-glibc_link_args = [
-    "libm.so",
-    "libpthread.so",
-    "libc.so",
-    "libdl.so",
-    "librt.so",
-    "libld.so",
-    "libutil.so",
-    "libresolv.so",
-    "libc_nonshared.a",
-    "libcompiler_rt.a",
-]
-
-zig_glibc(
-    name = "glibc_c",
-    lang = "c",
-    target_triple = glibc_target_triple,
-    glibc_version = "2.28",
-    expected_link_args = [ "crt1.o" ] + glibc_link_args,
-)
-
-zig_glibc(
-    name = "glibc_cpp",
-    lang = "cpp",
-    target_triple = glibc_target_triple,
-    glibc_version = "2.28",
-    expected_link_args = [
-        # CRT startup
-        "crt1.o",
-        # C++ runtime libraries
-        "libc++abi.a",
-        "libc++.a",
-        "libunwind.a",
-    ] + glibc_link_args,
 )
 
 # Python headers for py_extension, from the target platform's
@@ -565,78 +524,337 @@ cc_static_library(
     ),
 )
 
-# The shared C++ runtime for runtime_linkage = "dynamic" on Linux: libc++ and
-# libc++abi (plus libunwind below) built from the sources Zig ships, the way Zig
-# builds its libc++.a (`ZIG_VERBOSE_CC=1 zig c++ ...`), but with default
-# visibility so the library exports the runtime. Zig's own libc++.a hides
-# every symbol, so it can't be turned into a shared library.
-cc_shared_library(
-    name = "anubis_cxx",
-    lang = "cpp",
-    srcs = glob(
-        includes = [
-            "zig/lib/libcxx/src/*.cpp",
-            "zig/lib/libcxx/src/filesystem/*.cpp",
-            "zig/lib/libcxx/src/ryu/*.cpp",
-            "zig/lib/libcxxabi/src/*.cpp",
-        ],
-        excludes = [
-            # only for builds without exceptions
-            "zig/lib/libcxxabi/src/cxa_noexception.cpp",
-        ],
-    ),
-    private_compiler_flags = [
-        "-std=c++23",
-        "-faligned-allocation",
-        "-fstrict-aliasing",
-        "-Wno-user-defined-literals",
-        "-Wno-covered-switch-default",
-        "-Wno-suggest-override",
-    ],
-    private_defines = [
-        "_LIBCPP_BUILDING_LIBRARY",
-        "_LIBCXXABI_BUILDING_LIBRARY",
-        "LIBCXX_BUILDING_LIBCXXABI",
-        "HAVE___CXA_THREAD_ATEXIT_IMPL",
-        "LIBC_NAMESPACE=__llvm_libc_common_utils",
-    ],
-    private_include_dirs = [
-        RelPath("zig/lib/libcxx/src"),
-        RelPath("zig/lib/libcxx/libc"),
-    ],
-    # Headers next to the sources too: they're found by quote includes.
-    private_headers = glob([
-        "zig/lib/libcxx/src/**/*",
-        "zig/lib/libcxx/libc/**/*",
-        "zig/lib/libcxxabi/src/**/*",
-    ]),
-    deps = Targets([ ":anubis_unwind" ]),
+# Linux's C library, built from the data and sources Zig ships (no Zig
+# executable runs): stub libc.so.6, libm.so.6, ... with every symbol up to
+# glibc_version, the start files and libc_nonshared.a (src/rules/glibc_rules.rs).
+glibc(
+    name = "glibc",
+    glibc_dir = RelPath("zig/lib/libc"),
+    target_triple = glibc_target_triple,
+    glibc_version = "2.28",
 )
+
+# The compiler's builtins (__divti3, __truncdfhf2, __float128 helpers,
+# atomics, __builtin_cpu_supports, ...), from LLVM's compiler-rt: the file
+# list LLVM's lib/builtins/CMakeLists.txt computes for x86_64 Linux, with
+# the generic files that x86_64/ and i386/ replace left out. Not a glob:
+# crtbegin.c, crtend.c and x86_64/chkstk.S must stay out. Unlike Zig's
+# compiler_rt, it defines no libm or mem functions (#337).
+cc_static_library(
+    name = "compiler_rt_builtins",
+    lang = "c",
+    srcs = RelPaths([
+        # GENERIC_SOURCES, minus the files x86_64 replaces
+        "compiler_rt/lib/builtins/absvdi2.c",
+        "compiler_rt/lib/builtins/absvsi2.c",
+        "compiler_rt/lib/builtins/absvti2.c",
+        "compiler_rt/lib/builtins/adddf3.c",
+        "compiler_rt/lib/builtins/addsf3.c",
+        "compiler_rt/lib/builtins/addvdi3.c",
+        "compiler_rt/lib/builtins/addvsi3.c",
+        "compiler_rt/lib/builtins/addvti3.c",
+        "compiler_rt/lib/builtins/apple_versioning.c",
+        "compiler_rt/lib/builtins/ashldi3.c",
+        "compiler_rt/lib/builtins/ashlti3.c",
+        "compiler_rt/lib/builtins/ashrdi3.c",
+        "compiler_rt/lib/builtins/ashrti3.c",
+        "compiler_rt/lib/builtins/bswapdi2.c",
+        "compiler_rt/lib/builtins/bswapsi2.c",
+        "compiler_rt/lib/builtins/clzdi2.c",
+        "compiler_rt/lib/builtins/clzsi2.c",
+        "compiler_rt/lib/builtins/clzti2.c",
+        "compiler_rt/lib/builtins/cmpdi2.c",
+        "compiler_rt/lib/builtins/cmpti2.c",
+        "compiler_rt/lib/builtins/comparedf2.c",
+        "compiler_rt/lib/builtins/comparesf2.c",
+        "compiler_rt/lib/builtins/ctzdi2.c",
+        "compiler_rt/lib/builtins/ctzsi2.c",
+        "compiler_rt/lib/builtins/ctzti2.c",
+        "compiler_rt/lib/builtins/divdc3.c",
+        "compiler_rt/lib/builtins/divdf3.c",
+        "compiler_rt/lib/builtins/divdi3.c",
+        "compiler_rt/lib/builtins/divmoddi4.c",
+        "compiler_rt/lib/builtins/divmodsi4.c",
+        "compiler_rt/lib/builtins/divmodti4.c",
+        "compiler_rt/lib/builtins/divsc3.c",
+        "compiler_rt/lib/builtins/divsf3.c",
+        "compiler_rt/lib/builtins/divsi3.c",
+        "compiler_rt/lib/builtins/divti3.c",
+        "compiler_rt/lib/builtins/extendsfdf2.c",
+        "compiler_rt/lib/builtins/extendhfsf2.c",
+        "compiler_rt/lib/builtins/extendhfdf2.c",
+        "compiler_rt/lib/builtins/ffsdi2.c",
+        "compiler_rt/lib/builtins/ffssi2.c",
+        "compiler_rt/lib/builtins/ffsti2.c",
+        "compiler_rt/lib/builtins/fixdfdi.c",
+        "compiler_rt/lib/builtins/fixdfsi.c",
+        "compiler_rt/lib/builtins/fixdfti.c",
+        "compiler_rt/lib/builtins/fixsfdi.c",
+        "compiler_rt/lib/builtins/fixsfsi.c",
+        "compiler_rt/lib/builtins/fixsfti.c",
+        "compiler_rt/lib/builtins/fixunsdfdi.c",
+        "compiler_rt/lib/builtins/fixunsdfsi.c",
+        "compiler_rt/lib/builtins/fixunsdfti.c",
+        "compiler_rt/lib/builtins/fixunssfdi.c",
+        "compiler_rt/lib/builtins/fixunssfsi.c",
+        "compiler_rt/lib/builtins/fixunssfti.c",
+        "compiler_rt/lib/builtins/floatsidf.c",
+        "compiler_rt/lib/builtins/floatsisf.c",
+        "compiler_rt/lib/builtins/floattidf.c",
+        "compiler_rt/lib/builtins/floattisf.c",
+        "compiler_rt/lib/builtins/floatunsidf.c",
+        "compiler_rt/lib/builtins/floatunsisf.c",
+        "compiler_rt/lib/builtins/floatuntidf.c",
+        "compiler_rt/lib/builtins/floatuntisf.c",
+        "compiler_rt/lib/builtins/int_util.c",
+        "compiler_rt/lib/builtins/lshrdi3.c",
+        "compiler_rt/lib/builtins/lshrti3.c",
+        "compiler_rt/lib/builtins/moddi3.c",
+        "compiler_rt/lib/builtins/modsi3.c",
+        "compiler_rt/lib/builtins/modti3.c",
+        "compiler_rt/lib/builtins/muldc3.c",
+        "compiler_rt/lib/builtins/muldf3.c",
+        "compiler_rt/lib/builtins/muldi3.c",
+        "compiler_rt/lib/builtins/mulodi4.c",
+        "compiler_rt/lib/builtins/mulosi4.c",
+        "compiler_rt/lib/builtins/muloti4.c",
+        "compiler_rt/lib/builtins/mulsc3.c",
+        "compiler_rt/lib/builtins/mulsf3.c",
+        "compiler_rt/lib/builtins/multi3.c",
+        "compiler_rt/lib/builtins/mulvdi3.c",
+        "compiler_rt/lib/builtins/mulvsi3.c",
+        "compiler_rt/lib/builtins/mulvti3.c",
+        "compiler_rt/lib/builtins/negdf2.c",
+        "compiler_rt/lib/builtins/negdi2.c",
+        "compiler_rt/lib/builtins/negsf2.c",
+        "compiler_rt/lib/builtins/negti2.c",
+        "compiler_rt/lib/builtins/negvdi2.c",
+        "compiler_rt/lib/builtins/negvsi2.c",
+        "compiler_rt/lib/builtins/negvti2.c",
+        "compiler_rt/lib/builtins/os_version_check.c",
+        "compiler_rt/lib/builtins/paritydi2.c",
+        "compiler_rt/lib/builtins/paritysi2.c",
+        "compiler_rt/lib/builtins/parityti2.c",
+        "compiler_rt/lib/builtins/popcountdi2.c",
+        "compiler_rt/lib/builtins/popcountsi2.c",
+        "compiler_rt/lib/builtins/popcountti2.c",
+        "compiler_rt/lib/builtins/powidf2.c",
+        "compiler_rt/lib/builtins/powisf2.c",
+        "compiler_rt/lib/builtins/subdf3.c",
+        "compiler_rt/lib/builtins/subsf3.c",
+        "compiler_rt/lib/builtins/subvdi3.c",
+        "compiler_rt/lib/builtins/subvsi3.c",
+        "compiler_rt/lib/builtins/subvti3.c",
+        "compiler_rt/lib/builtins/trampoline_setup.c",
+        "compiler_rt/lib/builtins/truncdfhf2.c",
+        "compiler_rt/lib/builtins/truncdfsf2.c",
+        "compiler_rt/lib/builtins/truncsfhf2.c",
+        "compiler_rt/lib/builtins/ucmpdi2.c",
+        "compiler_rt/lib/builtins/ucmpti2.c",
+        "compiler_rt/lib/builtins/udivdi3.c",
+        "compiler_rt/lib/builtins/udivmoddi4.c",
+        "compiler_rt/lib/builtins/udivmodsi4.c",
+        "compiler_rt/lib/builtins/udivmodti4.c",
+        "compiler_rt/lib/builtins/udivsi3.c",
+        "compiler_rt/lib/builtins/udivti3.c",
+        "compiler_rt/lib/builtins/umoddi3.c",
+        "compiler_rt/lib/builtins/umodsi3.c",
+        "compiler_rt/lib/builtins/umodti3.c",
+
+        # Added to GENERIC_SOURCES on Linux
+        "compiler_rt/lib/builtins/emutls.c",
+        "compiler_rt/lib/builtins/enable_execute_stack.c",
+        "compiler_rt/lib/builtins/eprintf.c",
+        "compiler_rt/lib/builtins/atomic.c",
+        "compiler_rt/lib/builtins/clear_cache.c",
+
+        # GENERIC_TF_SOURCES (__float128)
+        "compiler_rt/lib/builtins/addtf3.c",
+        "compiler_rt/lib/builtins/comparetf2.c",
+        "compiler_rt/lib/builtins/divtc3.c",
+        "compiler_rt/lib/builtins/divtf3.c",
+        "compiler_rt/lib/builtins/extenddftf2.c",
+        "compiler_rt/lib/builtins/extendhftf2.c",
+        "compiler_rt/lib/builtins/extendsftf2.c",
+        "compiler_rt/lib/builtins/fixtfdi.c",
+        "compiler_rt/lib/builtins/fixtfsi.c",
+        "compiler_rt/lib/builtins/fixtfti.c",
+        "compiler_rt/lib/builtins/fixunstfdi.c",
+        "compiler_rt/lib/builtins/fixunstfsi.c",
+        "compiler_rt/lib/builtins/fixunstfti.c",
+        "compiler_rt/lib/builtins/floatditf.c",
+        "compiler_rt/lib/builtins/floatsitf.c",
+        "compiler_rt/lib/builtins/floattitf.c",
+        "compiler_rt/lib/builtins/floatunditf.c",
+        "compiler_rt/lib/builtins/floatunsitf.c",
+        "compiler_rt/lib/builtins/floatuntitf.c",
+        "compiler_rt/lib/builtins/multc3.c",
+        "compiler_rt/lib/builtins/multf3.c",
+        "compiler_rt/lib/builtins/powitf2.c",
+        "compiler_rt/lib/builtins/subtf3.c",
+        "compiler_rt/lib/builtins/trunctfdf2.c",
+        "compiler_rt/lib/builtins/trunctfhf2.c",
+        "compiler_rt/lib/builtins/trunctfsf2.c",
+
+        # x86_ARCH_SOURCES and the x86_64 files
+        "compiler_rt/lib/builtins/cpu_model/x86.c",
+        "compiler_rt/lib/builtins/i386/fp_mode.c",
+        "compiler_rt/lib/builtins/x86_64/floatdidf.c",
+        "compiler_rt/lib/builtins/x86_64/floatdisf.c",
+        "compiler_rt/lib/builtins/x86_64/floatundidf.S",
+        "compiler_rt/lib/builtins/x86_64/floatundisf.S",
+        "compiler_rt/lib/builtins/x86_64/floatdixf.c",
+        "compiler_rt/lib/builtins/x86_64/floatundixf.S",
+
+        # x86_80_BIT_SOURCES (long double)
+        "compiler_rt/lib/builtins/divxc3.c",
+        "compiler_rt/lib/builtins/extendhfxf2.c",
+        "compiler_rt/lib/builtins/extendxftf2.c",
+        "compiler_rt/lib/builtins/fixxfdi.c",
+        "compiler_rt/lib/builtins/fixxfti.c",
+        "compiler_rt/lib/builtins/fixunsxfdi.c",
+        "compiler_rt/lib/builtins/fixunsxfsi.c",
+        "compiler_rt/lib/builtins/fixunsxfti.c",
+        "compiler_rt/lib/builtins/floattixf.c",
+        "compiler_rt/lib/builtins/floatuntixf.c",
+        "compiler_rt/lib/builtins/mulxc3.c",
+        "compiler_rt/lib/builtins/powixf2.c",
+        "compiler_rt/lib/builtins/trunctfxf2.c",
+        "compiler_rt/lib/builtins/truncxfhf2.c",
+
+        # BF16_SOURCES (clang 23 has __bf16)
+        "compiler_rt/lib/builtins/extendbfsf2.c",
+        "compiler_rt/lib/builtins/truncdfbf2.c",
+        "compiler_rt/lib/builtins/truncxfbf2.c",
+        "compiler_rt/lib/builtins/truncsfbf2.c",
+        "compiler_rt/lib/builtins/trunctfbf2.c",
+    ]),
+    # LLVM's flags for builtins; -O2 in every mode, like Zig's runtime.
+    private_compiler_flags = [
+        "-O2",
+        "-fno-builtin",
+        "-fvisibility=hidden",
+        "-fomit-frame-pointer",
+    ],
+    private_defines = [ "VISIBILITY_HIDDEN", "COMPILER_RT_HAS_FLOAT16" ],
+    private_headers = glob([
+        "compiler_rt/lib/builtins/**/*.h",
+        "compiler_rt/lib/builtins/**/*.inc",
+    ]),
+)
+
+# libc++ and libc++abi from the sources Zig ships, compiled the way Zig
+# builds its libc++.a (`ZIG_VERBOSE_CC=1 zig c++ ...`). Shared by the
+# dynamic (`anubis_cxx`) and static (`anubis_cxx_static`) runtimes.
+libcxx_srcs = glob(
+    includes = [
+        "zig/lib/libcxx/src/*.cpp",
+        "zig/lib/libcxx/src/filesystem/*.cpp",
+        "zig/lib/libcxx/src/ryu/*.cpp",
+        "zig/lib/libcxxabi/src/*.cpp",
+    ],
+    excludes = [
+        # only for builds without exceptions
+        "zig/lib/libcxxabi/src/cxa_noexception.cpp",
+    ],
+)
+libcxx_flags = [
+    "-O2",
+    "-std=c++23",
+    "-faligned-allocation",
+    "-fstrict-aliasing",
+    "-Wno-user-defined-literals",
+    "-Wno-covered-switch-default",
+    "-Wno-suggest-override",
+]
+libcxx_defines = [
+    "_LIBCPP_BUILDING_LIBRARY",
+    "_LIBCXXABI_BUILDING_LIBRARY",
+    "LIBCXX_BUILDING_LIBCXXABI",
+    "HAVE___CXA_THREAD_ATEXIT_IMPL",
+    "LIBC_NAMESPACE=__llvm_libc_common_utils",
+]
+libcxx_include_dirs = [
+    RelPath("zig/lib/libcxx/src"),
+    RelPath("zig/lib/libcxx/libc"),
+]
+# Headers next to the sources too: they're found by quote includes.
+libcxx_headers = glob([
+    "zig/lib/libcxx/src/**/*",
+    "zig/lib/libcxx/libc/**/*",
+    "zig/lib/libcxxabi/src/**/*",
+])
 
 # libunwind on its own, as LLVM ships it: a C toolchain library (plain C
 # headers only), so it isn't part of the C++ toolchain it serves.
+libunwind_srcs = RelPaths([
+    "zig/lib/libunwind/src/UnwindLevel1-gcc-ext.c",
+    "zig/lib/libunwind/src/UnwindLevel1.c",
+    "zig/lib/libunwind/src/UnwindRegistersRestore.S",
+    "zig/lib/libunwind/src/UnwindRegistersSave.S",
+    "zig/lib/libunwind/src/gcc_personality_v0.c",
+    "zig/lib/libunwind/src/libunwind.cpp",
+])
+libunwind_flags = [
+    "-O2",
+    "-funwind-tables",
+    # libunwind.cpp must not need the C++ runtime it sits below
+    "-fno-exceptions",
+    "-fno-rtti",
+    "-Wa,--noexecstack",
+    "-Wno-unused-command-line-argument",
+]
+libunwind_headers = glob([ "zig/lib/libunwind/include/**/*", "zig/lib/libunwind/src/**/*" ])
+
+# The shared C++ runtime for runtime_linkage = "dynamic" on Linux, with
+# default visibility so the library exports the runtime.
+cc_shared_library(
+    name = "anubis_cxx",
+    lang = "cpp",
+    srcs = libcxx_srcs,
+    private_compiler_flags = libcxx_flags,
+    private_defines = libcxx_defines,
+    private_include_dirs = libcxx_include_dirs,
+    private_headers = libcxx_headers,
+    deps = Targets([ ":anubis_unwind" ]),
+)
+
 cc_shared_library(
     name = "anubis_unwind",
     lang = "c",
-    srcs = RelPaths([
-        "zig/lib/libunwind/src/UnwindLevel1-gcc-ext.c",
-        "zig/lib/libunwind/src/UnwindLevel1.c",
-        "zig/lib/libunwind/src/UnwindRegistersRestore.S",
-        "zig/lib/libunwind/src/UnwindRegistersSave.S",
-        "zig/lib/libunwind/src/gcc_personality_v0.c",
-        "zig/lib/libunwind/src/libunwind.cpp",
-    ]),
-    private_compiler_flags = [
-        "-funwind-tables",
-        # libunwind.cpp must not need the C++ runtime it sits below
-        "-fno-exceptions",
-        "-fno-rtti",
-        "-Wa,--noexecstack",
-        "-Wno-unused-command-line-argument",
-    ],
+    srcs = libunwind_srcs,
+    private_compiler_flags = libunwind_flags,
     private_defines = [ "_LIBUNWIND_IS_NATIVE_ONLY" ],
     private_include_dirs = [ RelPath("zig/lib/libunwind/include") ],
-    private_headers = glob([ "zig/lib/libunwind/include/**/*", "zig/lib/libunwind/src/**/*" ]),
+    private_headers = libunwind_headers,
+)
+
+# The static C++ runtime (runtime_linkage = "static"), linked into each
+# module. Hidden like Zig's libc++.a, so a shared library doesn't export
+# the copy it carries.
+cc_static_library(
+    name = "anubis_cxx_static",
+    lang = "cpp",
+    srcs = libcxx_srcs,
+    private_compiler_flags = libcxx_flags + [ "-fvisibility=hidden", "-fvisibility-inlines-hidden" ],
+    private_defines = libcxx_defines,
+    private_include_dirs = libcxx_include_dirs,
+    private_headers = libcxx_headers,
+    deps = Targets([ ":anubis_unwind_static" ]),
+)
+
+cc_static_library(
+    name = "anubis_unwind_static",
+    lang = "c",
+    srcs = libunwind_srcs,
+    private_compiler_flags = libunwind_flags + [
+        "-fvisibility=hidden",
+        "-fvisibility-inlines-hidden",
+        "-fvisibility-global-new-delete=force-hidden",
+    ],
+    private_defines = [ "_LIBUNWIND_IS_NATIVE_ONLY", "_LIBUNWIND_HIDE_SYMBOLS" ],
+    private_include_dirs = [ RelPath("zig/lib/libunwind/include") ],
+    private_headers = libunwind_headers,
 )
 
 # The dynamic MSVC C runtime (runtime_linkage = "dynamic" on Windows), an

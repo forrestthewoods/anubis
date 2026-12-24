@@ -1,0 +1,29 @@
+# The Linux runtime Anubis builds itself (#331): compiler-rt builtins, the
+# glibc stubs and start files, and the C++ runtime. Checks are Linux-only;
+# other targets build and run a program that prints "ok".
+# tests/linux_runtime.rs also checks the ELF files.
+cc_binary(
+    name = "main",
+    lang = "cpp",
+    srcs = [ RelPath("main.cpp") ],
+    deps = Targets([ ":thrower", ":builtins" ]),
+)
+
+# A C++ exception thrown in a shared library and caught in the executable.
+cc_shared_library(
+    name = "thrower",
+    lang = "cpp",
+    srcs = [ RelPath("thrower.cpp") ],
+    public_include_dirs = [ RelPath(".") ],
+    public_headers = [ RelPath("thrower.h") ],
+    private_defines = [ "THROWER_BUILDING" ],
+)
+
+# C code that needs compiler-rt builtins and calls libm.
+cc_static_library(
+    name = "builtins",
+    lang = "c",
+    srcs = [ RelPath("builtins.c") ],
+    public_include_dirs = [ RelPath(".") ],
+    public_headers = [ RelPath("builtins.h") ],
+)
