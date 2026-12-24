@@ -163,6 +163,12 @@ windows_system_include_dirs = [
     RelPath("windows_kits/Include/10.0.26100.0/shared"),
 ]
 
+# The glibc version the headers describe. Zig's features.h leaves
+# __GLIBC_MINOR__ to the command line (Zig passes it per target); without it
+# the headers act like glibc 2.0 (#330). Must match `glibc_version` of the
+# `zig_glibc` targets below, which build the stub libraries.
+glibc_minor_define = "__GLIBC_MINOR__=28"
+
 # The C toolchain's Linux include dirs. C++ uses them too, after libc++.
 linux_c_system_include_dirs = [
     # clang intrinsics (stddef.h, immintrin.h, etc.), before libc
@@ -279,6 +285,7 @@ toolchain(
                     "__linux__",
                     "__x86_64__",
                     "SHARED",
+                    glibc_minor_define,
                 ],
             }
         ),
@@ -397,6 +404,7 @@ toolchain(
                     "__linux__",
                     "__x86_64__",
                     "SHARED",
+                    glibc_minor_define,
                 ],
             }
         ),

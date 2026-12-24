@@ -1,0 +1,19 @@
+# The glibc headers must describe the glibc the stubs are built for (#330):
+# Zig's features.h leaves __GLIBC_MINOR__ to the command line. Both files
+# fail to compile unless the headers say 2.28 exactly, and call reallocarray
+# (2.26), which the headers hide from older versions. The checks are
+# Linux-only; other targets build a plain program.
+cc_binary(
+    name = "main",
+    lang = "c",
+    srcs = [ RelPath("main.c") ],
+    deps = Targets([ ":check_cpp" ]),
+)
+
+cc_static_library(
+    name = "check_cpp",
+    lang = "cpp",
+    srcs = [ RelPath("check.cpp") ],
+    public_include_dirs = [ RelPath(".") ],
+    public_headers = [ RelPath("check.h") ],
+)
