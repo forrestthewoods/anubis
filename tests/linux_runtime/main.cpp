@@ -7,15 +7,22 @@
 namespace {
 
 int failed = 0;
+bool atexit_ran = false;
 
-// A static destructor runs at exit (glibc's __cxa_atexit).
+// A static destructor runs at exit (glibc's __cxa_atexit), after the atexit
+// handler main registers (libc_nonshared's atexit), since that came later.
 struct AtExit {
-    ~AtExit() { std::printf(failed ? "FAILED\n" : "ok\n"); }
+    ~AtExit() { std::printf(failed || !atexit_ran ? "FAILED\n" : "ok\n"); }
 } at_exit;
 
 } // namespace
 
 int main() {
+    std::atexit([] { atexit_ran = true; });
+    if (thrower_modulo() != 2) {
+        std::printf("thrower_modulo failed\n");
+        failed = 1;
+    }
     if (int b = check_builtins()) {
         std::printf("builtins checks failed: 0x%x\n", b);
         failed = 1;

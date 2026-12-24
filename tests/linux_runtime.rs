@@ -103,6 +103,17 @@ fn check(mode: &str) {
         );
     }
 
+    // No mem functions from the builtins either.
+    let lib_symtab = symbols(lib, "--symbols");
+    for f in ["memcpy", "memset", "memmove"] {
+        assert_eq!(defined(f), 0, "{mode}: {f} is defined in the executable");
+        assert!(!lib_symtab.iter().any(|s| s.defined && base_name(&s.name) == f), "{mode}: {f} is defined in libthrower.so");
+    }
+
+    // The shared library has its own copy of the builtins it uses, hidden.
+    let modti3: Vec<&Symbol> = lib_symtab.iter().filter(|s| s.defined && base_name(&s.name) == "__modti3").collect();
+    assert!(!modti3.is_empty() && modti3.iter().all(|s| s.bind == "LOCAL"), "{mode}: libthrower.so's __modti3");
+
     // The shared library exports none of the runtime.
     let runtime = |name: &str| {
         name == "_start"
