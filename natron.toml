@@ -209,6 +209,21 @@ asset        = "cpython-3.12.13+20260718-x86_64-pc-windows-msvc-install_only_str
 strip_prefix = "python"
 sha256       = "0d422a1439ec308e03f47df551bc30f5994727c456e414b026d202bcda9b7c1c"
 
+# Only its own host needs it: it runs Emscripten's `emcc.py` there. (Python
+# extensions for macOS targets aren't supported yet.)
+[[toolchain]]
+name       = "python_macos"
+deploy_dir = "python/macos_arm64"
+provider   = "github"
+hosts      = ["macos-arm64"]
+[toolchain.options]
+repo         = "astral-sh/python-build-standalone"
+tag          = "20260718"
+version      = "3.12.13"
+asset        = "cpython-3.12.13+20260718-aarch64-apple-darwin-install_only_stripped.tar.gz"
+strip_prefix = "python"
+sha256       = "9a1e9e06175c10efd8378b904b07fa21bd791ab3345d7cdffeb4a76c9ff55903"
+
 [[toolchain]]
 name       = "uv_linux"
 deploy_dir = "uv"
@@ -291,3 +306,76 @@ provider   = "url"
 url     = "https://files.pythonhosted.org/packages/30/81/0da8afb52a71d0a4f2bd3152357b1a441e393b286374802b9d3addab4ab5/trove_classifiers-2026.9.21.13-py3-none-any.whl"
 archive = "zip"
 sha256  = "8b1ff4f9c191b1040b71c37f1e445ab99732911e3cd91de52838453a854d7a17"
+
+# === Emscripten (WebAssembly for browsers and node) + node =================
+# Emscripten's own release packages: its clang, wasm-ld and llvm-ar (bin/),
+# Binaryen, the `emcc` scripts and JavaScript libraries (emscripten/) and the
+# sysroot with prebuilt system libraries (emscripten/cache/). Wasm compiles
+# use this clang, not llvm/: each Emscripten release is built and tested
+# with the LLVM it ships (4.0.19: clang 22).
+# To bump: the commit for a version is in
+# https://github.com/emscripten-core/emsdk/blob/main/emscripten-releases-tags.json
+# Then compare the flags `emcc -c -v` and `em++ -c -v` print with the
+# emscripten flags and include dirs in toolchains/ANUBIS.
+[[toolchain]]
+name       = "emscripten_linux"
+deploy_dir = "emscripten"
+provider   = "url"
+hosts      = ["linux-x64"]
+[toolchain.options]
+url          = "https://storage.googleapis.com/webassembly/emscripten-releases-builds/linux/8b01e2ec3f33e6b94842096d7312ce4ef5f33f6c/wasm-binaries.tar.xz"
+strip_prefix = "install"
+sha256       = "f83aa5ee648a4591ddbfcbd19a3040056c9c5a846adb2b9c342b37f2dd557f82"
+
+[[toolchain]]
+name       = "emscripten_windows"
+deploy_dir = "emscripten"
+provider   = "url"
+hosts      = ["windows-x64"]
+[toolchain.options]
+url          = "https://storage.googleapis.com/webassembly/emscripten-releases-builds/win/8b01e2ec3f33e6b94842096d7312ce4ef5f33f6c/wasm-binaries.zip"
+strip_prefix = "install"
+sha256       = "39078e88c6d29e6a09892df2d6440df4f47f78292377b89174ea209b1188a6f9"
+
+[[toolchain]]
+name       = "emscripten_macos"
+deploy_dir = "emscripten"
+provider   = "url"
+hosts      = ["macos-arm64"]
+[toolchain.options]
+url          = "https://storage.googleapis.com/webassembly/emscripten-releases-builds/mac/8b01e2ec3f33e6b94842096d7312ce4ef5f33f6c/wasm-binaries-arm64.tar.xz"
+strip_prefix = "install"
+sha256       = "5e522c7c03b83929a1d2a2321d8e5cc8fe3d0f0aeb05d1d26213b52008494731"
+
+# node: `emcc` generates a program's JavaScript with it at link time, and
+# `anubis run` runs Emscripten programs with it. sha256 values are from
+# https://nodejs.org/dist/<version>/SHASUMS256.txt
+[[toolchain]]
+name       = "node_linux"
+deploy_dir = "node"
+provider   = "url"
+hosts      = ["linux-x64"]
+[toolchain.options]
+url          = "https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-x64.tar.xz"
+strip_prefix = "node-v22.24.0-linux-x64"
+sha256       = "d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2"
+
+[[toolchain]]
+name       = "node_windows"
+deploy_dir = "node"
+provider   = "url"
+hosts      = ["windows-x64"]
+[toolchain.options]
+url          = "https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip"
+strip_prefix = "node-v22.24.0-win-x64"
+sha256       = "4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366"
+
+[[toolchain]]
+name       = "node_macos"
+deploy_dir = "node"
+provider   = "url"
+hosts      = ["macos-arm64"]
+[toolchain.options]
+url          = "https://nodejs.org/dist/v22.24.0/node-v22.24.0-darwin-arm64.tar.xz"
+strip_prefix = "node-v22.24.0-darwin-arm64"
+sha256       = "f9ae3f7a1f6b2824904a30a5c9bb0b9cd9ef0d8fbc1f1c9545adaa5bc8f071b8"

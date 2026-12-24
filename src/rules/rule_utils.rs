@@ -135,3 +135,23 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "/OUT:x.exe\n\"C:\\\\My Dir\\\\\"\n\"a\\\"b\"\nc:\\\\lib\n");
     }
 }
+
+/// Write `text` as `<dir>/<hash of text>.<ext>` unless it is there already,
+/// and return the path. Safe when other jobs, or other Anubis processes,
+/// write the same file: each renames its own temp file into place.
+pub fn write_content_named(dir: &Utf8Path, text: &str, ext: &str) -> anyhow::Result<Utf8PathBuf> {
+    use sha2::{Digest, Sha256};
+    let hash: String = Sha256::digest(text.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let path = dir.join(format!("{hash}.{ext}"));
+    // The name is the contents, so an existing file of the right size is it.
+    if std::fs::metadata(&path).map(|m| m.len()).ok() != Some(text.len() as u64) {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {dir}"))?;
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+        let tmp = dir.join(format!("{hash}.{}.{n}.{nanos}.tmp", std::process::id()));
+        std::fs::write(&tmp, text).with_context(|| format!("writing {tmp}"))?;
+        std::fs::rename(&tmp, &path).with_context(|| format!("renaming {tmp} to {path}"))?;
+    }
+    Ok(path)
+}

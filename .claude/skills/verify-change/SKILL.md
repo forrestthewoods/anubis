@@ -14,6 +14,7 @@ CI (`.github/workflows/ci.yml`) runs on every push to every branch, on Linux, Wi
 | Compiles, headers, cache keys | `tools/cache_shadow_test.sh` |
 | `anubis_cmd`, `deploy_into_workspace`, job keys | `cargo test --release --test generated_files -- --ignored` |
 | Anything a build writes | `cargo test --release --test noop_build -- --ignored` |
+| Links, `linker_flags`, Emscripten targets | `cargo test --release --test wasm -- --ignored` |
 | Papyrus syntax or ANUBIS files | `cargo run --release -- fmt --check` |
 
 Build a sample with:
@@ -26,6 +27,7 @@ cargo run --release -- build -m //mode:linux_dev -m //mode:win_dev -t //samples/
 
 - `cargo test` and every `//samples/basic/...` and `//tests/...` target in linux/win dev, release and static modes, then a warm-cache rebuild that must have 0 misses
 - the cache shadow test, the no-op build test, `anubis gc`, `anubis clean`, a workspace path with spaces
+- the WebAssembly test (`tests/wasm.rs`): Emscripten samples built and run under node on every host
 - the Python sample (`anubis run`, Linux and Windows wheels, the Windows wheel installed on Windows)
 - the 3x3 matrix: every host builds `:main` targets for every OS, each OS runs them
 - FFmpeg, but only `macos_release`

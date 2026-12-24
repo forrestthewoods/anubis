@@ -112,7 +112,9 @@ fn a_build_with_nothing_to_do_does_nothing() {
     // NASM-only targets are x86) and a bundle (`macos_app`).
     let mut macos = vec!["build", "--no-tui", "-m", "//mode:macos_dev", "-t", "//samples/macos/objc:ObjcSample"];
     macos.extend(targets.iter().filter(|t| t.ends_with(":main")));
-    let build = || format!("{}{}", anubis(root, &basic), anubis(root, &macos));
+    // Emscripten targets build on every host too.
+    let wasm = ["build", "--no-tui", "-m", "//mode:web_dev", "//mode:web_release", "-t", "//samples/wasm/hello:main"];
+    let build = || format!("{}{}{}", anubis(root, &basic), anubis(root, &macos), anubis(root, &wasm));
 
     build();
     // The stat cache doesn't trust a digest taken within 2 s of the file's
@@ -121,7 +123,7 @@ fn a_build_with_nothing_to_do_does_nothing() {
     std::thread::sleep(std::time::Duration::from_secs(3));
     build();
 
-    let dirs = [".anubis-out", "samples/basic", "samples/macos"];
+    let dirs = [".anubis-out", "samples/basic", "samples/macos", "samples/wasm"];
     let before = snapshot(root, &dirs);
     let log = build();
     let after = snapshot(root, &dirs);
@@ -146,7 +148,7 @@ fn a_build_with_nothing_to_do_does_nothing() {
         ("in-process action(s)", "in-process actions run"),
     ] {
         let n = numbers_before(&log, label);
-        assert_eq!(n.len(), 2, "expected two build summaries with '{label}':\n{log}");
+        assert_eq!(n.len(), 3, "expected three build summaries with '{label}':\n{log}");
         if n.iter().any(|&n| n != 0) {
             problems.push(format!("{what}: {n:?}"));
         }

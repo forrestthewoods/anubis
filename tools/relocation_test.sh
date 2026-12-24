@@ -20,13 +20,14 @@ for ws in "$A" "$B"; do
     cd "$ws" &&
     "$ANUBIS" build --no-tui --no-cache -m //mode:linux_dev -t "${T[@]}" //samples/basic/nasm_c:main &&
     "$ANUBIS" build --no-tui --no-cache -m //mode:win_dev -t "${T[@]}" //samples/basic/nasm_c:main //samples/basic/pragma_lib:main &&
-    "$ANUBIS" build --no-tui --no-cache -m //mode:macos_dev -t "${T[@]}"
+    "$ANUBIS" build --no-tui --no-cache -m //mode:macos_dev -t "${T[@]}" &&
+    "$ANUBIS" build --no-tui --no-cache -m //mode:web_dev -t //samples/wasm/hello:main //samples/basic/trivial_c:main
   ) > "$TMP/build.log" 2>&1 || { echo "FAIL build in $ws"; tail -20 "$TMP/build.log"; exit 1; }
 done
 
 cd "$A/.anubis-out"
 find . -type f \( -name '*.o' -o -name '*.obj' -o -name '*.a' -o -name '*.lib' -o -name '*.so' -o -name '*.so.[0-9]' -o -name '*.dll' \
-  -o -name '*.dylib' -o -name '*.exe' -o -name '*.pdb' -o -path '*/bin/main' \) | sort > "$TMP/files"
+  -o -name '*.dylib' -o -name '*.exe' -o -name '*.pdb' -o -path '*/bin/main' -o -name '*.js' -o -name '*.wasm' \) | sort > "$TMP/files"
 status=0
 while IFS= read -r f; do
   cmp -s "$f" "$B/.anubis-out/$f" || { echo "FAIL differs: $f"; status=1; }
