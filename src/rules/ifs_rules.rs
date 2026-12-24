@@ -22,7 +22,7 @@
 //!
 //! Depend on it from a `cc_static_library` or `cc_binary` like any library.
 //! `.ifs` files don't record glibc-style symbol versions, so this is for
-//! unversioned libraries (X11, xcb, GL); glibc itself comes from Zig.
+//! unversioned libraries (X11, xcb, GL); glibc itself is the `glibc` rule.
 
 use crate::anubis::{self, AnubisTarget};
 use crate::build_cache::{remove_outputs, ActionOutput};

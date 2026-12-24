@@ -1,5 +1,5 @@
 //! The `toolchain` and `mode` objects. A toolchain names the compilers,
-//! archivers, flags and system paths for C, C++, NASM, Zig and Python; every part is
+//! archivers, flags and system paths for C, C++, NASM and Python; every part is
 //! optional, and the accessors say which part is missing. A mode is a set of
 //! variables (`target_platform`, `build_type`, ...) that `select` reads.
 
@@ -30,8 +30,6 @@ pub struct Toolchain {
     pub cpp: Option<CcToolchain>,
     #[serde(default)]
     pub nasm: Option<NasmToolchain>,
-    #[serde(default)]
-    pub zig: Option<ZigToolchain>,
     #[serde(default)]
     pub python: Option<PyToolchain>,
     #[serde(default)]
@@ -116,13 +114,6 @@ pub struct NasmToolchain {
     pub output_format: String,
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(default)]
-#[serde(deny_unknown_fields)]
-pub struct ZigToolchain {
-    pub compiler: Utf8PathBuf,
-}
-
 /// Emscripten (`target_platform = "emscripten"`): what a link needs besides
 /// the C/C++ toolchain's `linker` (`emcc.py` / `em++.py`). Compiles call
 /// Emscripten's clang directly and need none of this.
@@ -186,10 +177,6 @@ impl Toolchain {
 
     pub fn nasm(&self) -> anyhow::Result<&NasmToolchain> {
         self.nasm.as_ref().ok_or_else(|| self.missing("nasm"))
-    }
-
-    pub fn zig(&self) -> anyhow::Result<&ZigToolchain> {
-        self.zig.as_ref().ok_or_else(|| self.missing("zig"))
     }
 
     pub fn python(&self) -> anyhow::Result<&PyToolchain> {

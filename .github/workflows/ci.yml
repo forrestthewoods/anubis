@@ -53,8 +53,8 @@ jobs:
 
       - name: Workspace under a path with spaces (#196)
         run: |
-          # Like C:\Users\John Smith\...: every compile, archive, link and
-          # Zig libc path has a space in it. Toolchains are symlinks, so cp -a
+          # Like C:\Users\John Smith\...: every compile, archive and link
+          # path has a space in it. Toolchains are symlinks, so cp -a
           # keeps them cheap.
           WS="$RUNNER_TEMP/ws with space"
           mkdir -p "$WS"
@@ -62,7 +62,7 @@ jobs:
           cp -a toolchains/. "$WS/toolchains/"
           cd "$WS"
           "$GITHUB_WORKSPACE/target/release/anubis" build --no-tui --no-cache -m //mode:linux_dev //mode:win_dev \
-            -t //samples/basic/trivial_cpp:main "//tests/path with spaces:main" "//tests/path with spaces:glibc"
+            -t //samples/basic/trivial_cpp:main "//tests/path with spaces:main"
           .anubis-out/linux_dev_*/"path with spaces_main_"*/bin/main | grep -q 'Hello from a path with spaces'
           .anubis-out/linux_dev_*/trivial_cpp_main_*/bin/main
 
@@ -81,6 +81,9 @@ jobs:
         run: tools/cmd_cache_test.sh
       - name: Generated files (deploy_into_workspace ordering, #213)
         run: cargo test --release --test generated_files -- --ignored
+
+      - name: Linux runtime (glibc stubs, compiler-rt builtins, C++ runtime; ELF checks)
+        run: cargo test --release --test linux_runtime -- --ignored
 
       - name: A build with nothing to do does nothing (no writes, hashes or tool runs)
         run: cargo test --release --test noop_build -- --ignored

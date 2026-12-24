@@ -41,7 +41,7 @@ fn build_all_basic_samples_all_modes() {
 
     // Only build modes whose toolchains are installed, so `cargo test` passes
     // on a fresh clone. Windows targets need the MSVC CRT and Windows SDK;
-    // every target needs LLVM, and Linux targets need Zig's libc.
+    // every target needs LLVM, and Linux targets need Zig's glibc sources and LLVM's compiler-rt.
     let toolchains = anubis.root.join("toolchains");
     let have = |dir: &str| toolchains.join(dir).exists();
     let mut modes = Vec::new();
@@ -49,7 +49,7 @@ fn build_all_basic_samples_all_modes() {
         modes.push(AnubisTarget::new("//mode:win_dev").unwrap());
         modes.push(AnubisTarget::new("//mode:win_release").unwrap());
     }
-    if have("llvm") && have("zig") {
+    if have("llvm") && have("zig") && have("compiler_rt") {
         modes.push(AnubisTarget::new("//mode:linux_dev").unwrap());
         modes.push(AnubisTarget::new("//mode:linux_release").unwrap());
     }
@@ -107,7 +107,7 @@ fn build_all_samples_all_modes() {
 
     // Only build modes whose toolchains are installed, so `cargo test` passes
     // on a fresh clone. Windows targets need the MSVC CRT and Windows SDK;
-    // every target needs LLVM, and Linux targets need Zig's libc.
+    // every target needs LLVM, and Linux targets need Zig's glibc sources and LLVM's compiler-rt.
     let toolchains = anubis.root.join("toolchains");
     let have = |dir: &str| toolchains.join(dir).exists();
     let mut modes = Vec::new();
@@ -115,7 +115,7 @@ fn build_all_samples_all_modes() {
         modes.push(AnubisTarget::new("//mode:win_dev").unwrap());
         modes.push(AnubisTarget::new("//mode:win_release").unwrap());
     }
-    if have("llvm") && have("zig") {
+    if have("llvm") && have("zig") && have("compiler_rt") {
         modes.push(AnubisTarget::new("//mode:linux_dev").unwrap());
         modes.push(AnubisTarget::new("//mode:linux_release").unwrap());
     }
@@ -169,7 +169,7 @@ fn build_cache_second_build_is_all_hits() {
     let root = probe.root.clone();
     let toolchains = root.join("toolchains");
     let have = |dir: &str| toolchains.join(dir).exists();
-    let mode = if have("llvm") && have("zig") && cfg!(target_os = "linux") {
+    let mode = if have("llvm") && have("zig") && have("compiler_rt") && cfg!(target_os = "linux") {
         "//mode:linux_dev"
     } else if have("llvm") && have("msvc") && have("windows_kits") {
         "//mode:win_dev"
