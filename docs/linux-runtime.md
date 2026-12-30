@@ -38,6 +38,20 @@ a 2.28 system provides. The destination machine supplies their implementations.
   libc++abi and libunwind from the Zig distribution. The mode chooses shared
   or static C++ libraries.
 
+## Toolchain definition
+
+The Linux toolchain adds `//toolchains:glibc` through `exe_deps`. Application
+targets do not need to name it. The expanded rule looks like this.
+
+```papyrus
+glibc(
+    name = "glibc",
+    glibc_dir = RelPath("zig/lib/libc"),
+    target_triple = "x86_64-linux-gnu",
+    glibc_version = "2.28",
+)
+```
+
 ## Updating and verifying
 
 [Natron's manifest](../natron.toml) now pins one host-independent Zig 0.15.2

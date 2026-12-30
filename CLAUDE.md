@@ -42,7 +42,7 @@ cargo run --release -- install-toolchains --only llvm_linux  # One entry from na
 - `clean`: Delete everything Anubis writes: `.anubis-out`, `.anubis-temp` and the build cache (`.anubis-cache`). To rebuild from a warm cache instead, delete only `.anubis-out`
 - `gc`: Delete outputs and cache entries no build has used for `--max-age <days>` (default 30); `--dry-run` prints what would go. Also runs by itself at the end of any other command but `clean`, at most once a day, reporting on stderr (`src/gc.rs`)
 - `fmt`: Format ANUBIS files (`src/papyrus_fmt.rs`): every one under the project root, or the files given; `--check` lists unformatted files and fails. Works on the token stream, keeps comments and the author's line breaks, never reorders anything (list order matters: `deps` order is `-I` and link order), and refuses any change that would parse to a different value
-- `install-toolchains`: Install the toolchains pinned in `natron.toml` (`--only <name>`, `--dry-run`)
+- `install-toolchains`: Install the toolchains pinned in `natron.toml` (`--only <name>`, `--dry-run`). Run this before the first build. A dry run can download and cache inputs
 - `run`: Build and run a `cc_binary` or `py_env` (`-m`, `-t`, then `-- args`). The program gets the user's environment. An Emscripten program (`//mode:web_dev`) runs under the toolchain's node
 
 ### Windows Git Bash Path Fix
@@ -307,17 +307,12 @@ macos_app(
 )
 ```
 
-### `glibc`
-Linux's C library for links (see `glibc_rules.rs`). The toolchain's Linux `exe_deps` include `//toolchains:glibc`, so targets never name it:
-```papyrus
-glibc(
-    name = "glibc",
-    glibc_dir = RelPath("zig/lib/libc"),   # Zig's lib/libc: abilists, sources, headers
-    target_triple = "x86_64-linux-gnu",    # the only one supported
-    glibc_version = "2.28",                # oldest glibc the outputs run on
-)
-```
-The headers must agree: the toolchains define `__GLIBC_MINOR__=28` (Zig's `features.h` leaves it to the command line, #330).
+### Linux glibc
+
+The Linux toolchain selects glibc through its link dependencies. Keep application
+rules independent of that implementation. See `toolchains/ANUBIS` for the exact
+rule fields, target triple and glibc baseline used by this checkout. Keep the
+header configuration and linked symbol versions in sync.
 
 ### `archive_zip` / `archive_7z`
 Package files into a reproducible `.zip` (deflate, fixed timestamp, mode 0644) or `.7z` (one solid LZMA2 block, no dates or attributes). Entries are sorted and named relative to the `ANUBIS` file's directory, under optional `prefix`; optional `level` is 0-9. One rule per format (`src/rules/archive_rules.rs`, shared via the `ArchiveFormat` trait), since formats have different settings. Need no mode: `anubis build -t //samples/basic/nasm_c:src` writes `.anubis-out/modeless/nasm_c_src_<hash>/zip/src.zip` (7z: `<target dir>/7z/<name>.7z`). Packaging other rules' outputs (built in chosen modes) is the planned next step.
