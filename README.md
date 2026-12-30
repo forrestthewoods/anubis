@@ -16,6 +16,7 @@ Anubis is intentionally scoped: it aims to be practical and predictable rather t
 - `src/` — Rust implementation of the CLI, parser, scheduler, and rule execution.
 - `mode/ANUBIS` — Example mode definitions that bind values like `target_platform` and `target_arch`.
 - `toolchains/ANUBIS` — Example toolchain configuration for Clang/LLD with the associated C/C++ runtime bits.
+- [Linux runtime](docs/linux-runtime.md) explains how Anubis targets glibc 2.28 using Zig sources and LLVM.
 - `samples/` — Sample build projects demonstrating Papyrus configuration: `basic/` contains self-contained projects, `external/` contains projects requiring external repositories (like FFmpeg).
 
 ## Getting started
@@ -153,7 +154,7 @@ toolchain(
         }),
         system_include_dirs = select((target_platform, target_arch) => {
             (windows, x64) = [RelPath("windows_kits/Include/10.0.26100.0/ucrt")],
-            (linux, x64) = [RelPath("zig/0.15.2/lib/libc/include/x86_64-linux-gnu")],
+            (linux, x64) = [RelPath("zig/lib/libc/include/x86_64-linux-gnu")],
         })
     )
 )

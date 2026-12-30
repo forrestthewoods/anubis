@@ -23,7 +23,7 @@ jobs:
       - name: Build anubis
         run: cargo build --release --workspace
 
-      - name: Install toolchains (LLVM, Zig, MSVC CRT, Windows SDK)
+      - name: Install toolchains (LLVM, Zig sources, MSVC CRT, Windows SDK)
         run: ./target/release/anubis install-toolchains --no-tui
 
       - name: Test
@@ -298,7 +298,7 @@ jobs:
       - name: Build anubis
         run: cargo build --release --workspace
 
-      - name: Install toolchains (LLVM, Zig, NASM, macOS SDK, MSVC CRT, Windows SDK)
+      - name: Install toolchains (LLVM, Zig sources, NASM, macOS SDK, MSVC CRT, Windows SDK)
         run: ./target/release/anubis install-toolchains --no-tui
 
       - name: Test
@@ -367,7 +367,7 @@ jobs:
         shell: bash
         run: cargo build --release --workspace
 
-      - name: Install toolchains (LLVM, Zig, NASM, MSVC CRT, Windows SDK)
+      - name: Install toolchains (LLVM, Zig sources, NASM, MSVC CRT, Windows SDK)
         shell: bash
         run: ./target/release/anubis.exe install-toolchains --no-tui
 
