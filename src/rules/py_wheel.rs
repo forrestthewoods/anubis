@@ -214,12 +214,15 @@ fn native_files(rule: &PyWheel, payload: &Payload, ctx: &JobContext) -> anyhow::
     if !rule.strip_symbols {
         return Ok(payload.files.iter().chain(&payload.debug_files).cloned().collect());
     }
-    let mode = ctx.mode.as_ref().ok_or_else(|| anyhow_loc!("py_wheel needs a mode"))?;
-    if LinkerFlavor::for_mode(mode)? != LinkerFlavor::Elf {
+    // py_package can override the target platform via mode_vars. Strip with
+    // its toolchain while keeping outputs in the wheel job's directory.
+    let mode = ctx.anubis.get_mode(&payload.mode)?;
+    if LinkerFlavor::for_mode(&mode)? != LinkerFlavor::Elf {
         // Windows and macOS binaries hold no debug info themselves.
         return Ok(payload.files.clone());
     }
-    let toolchain = ctx.toolchain.as_ref().ok_or_else(|| anyhow_loc!("py_wheel needs a toolchain"))?;
+    let native_ctx = ctx.with_mode(mode)?;
+    let toolchain = native_ctx.toolchain.as_ref().ok_or_else(|| anyhow_loc!("py_wheel needs a toolchain"))?;
     let objcopy = &toolchain.cpp().or_else(|_| toolchain.c())?.objcopy;
     if objcopy.as_str().is_empty() {
         bail_loc!(
@@ -575,6 +578,58 @@ mod tests {
         assert_eq!(base64_url(b"fo"), "Zm8");
         assert_eq!(base64_url(b"foo"), "Zm9v");
         assert_eq!(base64_url(&[0xfb, 0xff]), "-_8");
+    }
+
+    #[test]
+    fn strip_uses_payload_mode_and_toolchain() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = Utf8PathBuf::try_from(tmp.path().to_owned()).unwrap();
+        // Configure objcopy only for Windows. Linux payloads must report
+        // the missing tool, even in a Windows job. Windows payloads skip it.
+        std::fs::write(
+            root.join("ANUBIS"),
+            r#"
+            mode(name = "win", vars = { target_platform = "windows" })
+            toolchain(name = "tc", build_mode = Target("//:win"), c = select((target_platform) => {
+                (windows) = CcToolchain(objcopy = RelPath("unused.exe")),
+                (linux) = CcToolchain(),
+            }))
+            py_wheel(name = "wheel", package = Target(":native"), project = RelPath("."), srcs = [], strip_symbols = true)
+        "#,
+        )?;
+        let anubis = Arc::new(anubis::Anubis::new(
+            root.clone(),
+            false,
+            &anubis::AnubisConfig {},
+        )?);
+        let win = anubis.get_mode(&AnubisTarget::new("//:win")?)?;
+        let linux = anubis.derive_mode(&win, &[("target_platform".into(), "linux".into())].into())?;
+        let rule = anubis.get_rule(&AnubisTarget::new("//:wheel")?, &win).unwrap();
+        let wheel = rule.downcast_ref::<PyWheel>().unwrap();
+        let ctx = JobContext {
+            toolchain: Some(anubis.get_toolchain(&win, &AnubisTarget::new("//:tc")?)?),
+            mode: Some(win.clone()),
+            job_system: Arc::new(JobSystem::new()),
+            anubis,
+        };
+        let mut payload = Payload {
+            native_dir: "pkg/_native".into(),
+            files: vec![(root.join("demo.so"), "demo.so".into())],
+            debug_files: vec![],
+            shipped: Default::default(),
+            mode: linux.target.clone(),
+            wheel_tag: String::new(),
+        };
+        let linux_ctx = ctx.with_mode(linux)?;
+        for job in [&ctx, &linux_ctx] {
+            let err = native_files(wheel, &payload, job).unwrap_err();
+            assert!(err.to_string().contains("needs `objcopy`"), "{err}");
+        }
+        payload.mode = win.target.clone();
+        for job in [&ctx, &linux_ctx] {
+            assert_eq!(native_files(wheel, &payload, job)?, payload.files);
+        }
+        Ok(())
     }
 
     #[test]
