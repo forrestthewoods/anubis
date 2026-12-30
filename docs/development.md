@@ -42,7 +42,7 @@ cargo run --release -- install-toolchains --only llvm_linux  # One entry from na
 - `clean`: Delete everything Anubis writes: `.anubis-out`, `.anubis-temp` and the build cache (`.anubis-cache`). To rebuild from a warm cache instead, delete only `.anubis-out`
 - `gc`: Delete outputs and cache entries no build has used for `--max-age <days>` (default 30); `--dry-run` prints what would go. Also runs by itself at the end of any other command but `clean`, at most once a day, reporting on stderr (`src/gc.rs`)
 - `fmt`: Format ANUBIS files (`src/papyrus_fmt.rs`): every one under the project root, or the files given; `--check` lists unformatted files and fails. Works on the token stream, keeps comments and the author's line breaks, never reorders anything (list order matters: `deps` order is `-I` and link order), and refuses any change that would parse to a different value
-- `install-toolchains`: Install the toolchains pinned in `natron.toml` (`--only <name>`, `--dry-run`)
+- `install-toolchains`: Install the toolchains pinned in `natron.toml` (`--only <name>`, `--dry-run`). Run this before the first build. A dry run can download and cache inputs
 - `run`: Build and run a `cc_binary` or `py_env` (`-m`, `-t`, then `-- args`). The program gets the user's environment. An Emscripten program (`//mode:web_dev`) runs under the toolchain's node
 
 ### Windows Git Bash Path Fix
@@ -309,27 +309,12 @@ macos_app(
 )
 ```
 
-### `zig_libc`
-Extracts Zig's bundled libc and runtime libraries for cross-compilation:
-```papyrus
-zig_glibc(
-    name = "linux_libc_cpp",
-    target = "x86_64-linux-gnu",      # Target triple
-    lang = "c++",                      # "c" or "c++"
-    glibc_version = "2.28",           # Optional glibc version
-    zig_exe = RelPath("zig/0.15.2/bin/windows_x64/zig.exe"),
-)
-```
+### Linux glibc
 
-Use as a dependency in `cc_binary` to link against libc for Linux cross-compilation:
-```papyrus
-cc_binary(
-    name = "my_linux_app",
-    lang = "cpp",
-    srcs = ["main.cpp"],
-    deps = ["//toolchains:linux_libc_cpp"],  # Links Zig's libc
-)
-```
+The Linux toolchain selects glibc through its link dependencies. Keep application
+rules independent of that implementation. See `toolchains/ANUBIS` for the exact
+rule fields, target triple and glibc baseline used by this checkout. Keep the
+header configuration and linked symbol versions in sync.
 
 ### `archive_zip` / `archive_7z`
 Package files into a reproducible `.zip` (deflate, fixed timestamp, mode 0644) or `.7z` (one solid LZMA2 block, no dates or attributes). Entries are sorted and named relative to the `ANUBIS` file's directory, under optional `prefix`; optional `level` is 0-9. One rule per format (`src/rules/archive_rules.rs`, shared via the `ArchiveFormat` trait), since formats have different settings. Need no mode: `anubis build -t //samples/basic/nasm_c:src` writes `.anubis-out/modeless/nasm_c_src_<hash>/zip/src.zip` (7z: `<target dir>/7z/<name>.7z`). Packaging other rules' outputs (built in chosen modes) is the planned next step.
@@ -523,7 +508,7 @@ Key crates:
 - Every PR description opens with the triage table in `.github/pull_request_template.md` (kind, fixes, severity, size, complexity, confidence, risk, user-visible); the skill defines the fields
 - Environment variables: every build tool (compiler, linker, archiver, NASM, Zig, `anubis_cmd` tools) is started with an empty environment (`run_command_verbose`), so a build can't depend on the user's. Anubis itself, and what `anubis run` starts on the user's behalf (their program, uv), keep it. Anubis and Natron decide nothing from a variable; `src/tests/env_guard_tests.rs` fails on any new use outside its allow-list. `natron.toml` expands only a leading `~`
 - Build outputs go to `.anubis-out/`; the build cache lives in `.anubis-cache/`
-- Run `install-toolchains` before the first build. Even `--dry-run` can download and cache inputs
+- Toolchains are downloaded on first use via `install-toolchains`
 - The FFmpeg example in `samples/external/ffmpeg/` is a large real-world test case (ignore the FFmpeg subdirectory for normal development). `FFmpeg/` is a checkout of the FFmpeg_anubis fork, whose `configure_gen/<platform>_<arch>/` dirs hold each target's generated config (`linux_x64`, `win_x64`, `macos_arm64`); sources differ per `(target_platform, target_arch)` (x86 `.c` + NASM vs aarch64 `.c` + `.S`)
 - Cross-compilation from Windows to Linux uses Zig's libc headers
 - Linux hosts build both Linux (`//mode:linux_dev`) and Windows (`//mode:win_dev`) targets. On case-sensitive hosts Natron adds case-alias symlinks to the MSVC CRT and Windows SDK (`natron/src/case_fold.rs`)
