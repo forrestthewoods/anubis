@@ -349,6 +349,21 @@ fn fingerprint_stable_across_reordered_extras() {
 }
 
 #[test]
+fn header_alias_fingerprint_tracks_the_installed_tree() {
+    let mut opts = opts_with("default", &[]);
+    let original = fingerprint(&opts);
+    opts.header_aliases = vec!["OleCtl.h".into(), "BaseTsd.h".into()];
+    let with_aliases = fingerprint(&opts);
+    if crate::case_fold::host_needs_aliases() {
+        assert_ne!(with_aliases, original);
+    } else {
+        assert_eq!(with_aliases, original);
+    }
+    opts.header_aliases.reverse();
+    assert_eq!(fingerprint(&opts), with_aliases);
+}
+
+#[test]
 fn fingerprint_changes_with_base_install() {
     let d = opts_with("default", &[]);
     let f = opts_with("full", &[]);

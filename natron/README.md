@@ -138,7 +138,9 @@ block with distinct `name` and `deploy_dir`.
   filename prefixes added on top). Optional `header_aliases`: header
   spellings to symlink next to the real file on case-sensitive hosts
   (e.g. `"OleCtl.h"` for `olectl.h`), beyond the automatic case aliases;
-  part of the install fingerprint there. Independently versioned from MSVC.
+  part of the install fingerprint there. See `tests/header_case` in the
+  Anubis workspace for a cross-install example. Adding a spelling to the list
+  needs no manual fingerprint bump. Independently versioned from MSVC.
   See "Windows SDK package selection" below.
 
 Both providers source data from the
