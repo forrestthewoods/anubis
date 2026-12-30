@@ -1,5 +1,5 @@
 <!-- Fill the table first; Forrest reads it before anything else. Values follow
-.claude/skills/issue-workflow/SKILL.md ("PR descriptions"). -->
+.agents/skills/issue-workflow/SKILL.md ("PR descriptions"). -->
 
 | Kind | Fixes | Severity | Size | Complexity | Confidence | Risk | User-visible |
 |---|---|---|---|---|---|---|---|

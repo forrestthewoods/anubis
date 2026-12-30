@@ -5,11 +5,11 @@ description: What to run before asking for review of an Anubis change, and what 
 
 # Verify a change
 
-CI (`.github/workflows/ci.yml`) runs on every push to every branch, on Linux, Windows and macOS hosts. Push the branch and read the run; don't repeat locally what it does. Locally, run only what gives fast feedback for the change:
+CI (`.github/workflows/ci.yml`) runs on every push to every branch, on Linux, Windows and macOS hosts. Read the run for the exact head. Check each builder and each run job, since a run job can use a subset of artifacts. Pick local checks by change area. Report missing prerequisites and skipped checks.
 
 | Change touches | Run locally |
 |---|---|
-| Any Rust | `cargo test --release --workspace` |
+| Any Rust | `cargo test --release --workspace --locked` |
 | Rules, cache, staging, a new rule | The affected sample in `linux_dev` and `win_dev`, then the same build again: the second must print `ran 0 tool(s) and 0 in-process action(s)` |
 | Compiles, headers, cache keys | `tools/cache_shadow_test.sh` |
 | `anubis_cmd`, `deploy_into_workspace`, job keys | `cargo test --release --test generated_files -- --ignored` |
@@ -17,7 +17,13 @@ CI (`.github/workflows/ci.yml`) runs on every push to every branch, on Linux, Wi
 | Links, `linker_flags`, Emscripten targets | `cargo test --release --test wasm -- --ignored` |
 | Papyrus syntax or ANUBIS files | `cargo run --release -- fmt --check` |
 
-Build a sample with:
+Run from the repository root. Integration tests need the tools pinned in
+`natron.toml`. On Windows Git Bash, prefix commands containing `//` with
+`MSYS_NO_PATHCONV=1`. For the Linux runtime, run
+`cargo test --release --test linux_runtime -- --ignored` on branches with
+`tests/linux_runtime.rs`.
+
+Build a sample with
 
 ```bash
 cargo run --release -- build -m //mode:linux_dev -m //mode:win_dev -t //samples/basic/trivial_cpp:main
@@ -35,7 +41,9 @@ cargo run --release -- build -m //mode:linux_dev -m //mode:win_dev -t //samples/
 ## What CI does not cover
 
 - FFmpeg for Linux and Windows: build `//samples/external/ffmpeg:ffmpeg` (needs the FFmpeg_anubis checkout in `samples/external/ffmpeg/FFmpeg`) when a change touches compiles, NASM, links or cache keys
-- superdex: never in this repo; test against the fork only when asked
+- SuperDex has a separate workflow. Test against the fork only when asked.
 - interactive behavior (the TUI, `anubis run` with a terminal): run it by hand
 
 In the PR's Testing section, say which of these ran and on which host.
+Follow [issue-workflow](../issue-workflow/SKILL.md) for the PR table and
+approval rules. Passing checks grant no merge permission.
