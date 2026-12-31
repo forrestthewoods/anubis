@@ -1,5 +1,5 @@
 # Standalone validation of two pinned commits. This branch is for testing only.
-name: SuperDex Windows GUI and Mesh CLI wheels
+name: SuperDex ten Linux-host wheels on both targets
 on:
   workflow_dispatch:
 
@@ -8,74 +8,7 @@ permissions:
   actions: read
 
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: windows-latest
-            platform: linux
-          - runner: windows-latest
-            platform: win
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 340
-    env:
-      MSYS_NO_PATHCONV: "1"
-      PLATFORM: ${{ matrix.platform }}
-    defaults:
-      run:
-        shell: bash
-        working-directory: superdex
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          path: anubis
-          ref: 4f48bc717dfc5b316d7f58c11576908fd41cebee
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: forrestthewoods/superdex
-          ref: 5edfc36719f9ed4754492a2af053bc30c07fcec2
-          path: superdex
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: anubis
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Build pinned Anubis and install the downstream toolchains
-        run: |
-          git rev-parse HEAD
-          (cd ../anubis && git rev-parse HEAD && cargo build --release --locked)
-          ../anubis/target/release/anubis install-toolchains --no-tui
-      - name: Build the GUI and CLI wheels
-        id: wheels
-        run: |
-          ../anubis/target/release/anubis build --no-tui --stats -m "//mode:${PLATFORM}_release" \
-            -t //:physics_debugger_wheel //:studio_wheel //:mesh_cli_wheel
-          mkdir -p ../dist/{linux,win}
-          find .anubis-out -path '*/py_wheel/*' -name '*manylinux*.whl' -exec cp {} ../dist/linux/ \;
-          find .anubis-out -path '*/py_wheel/*' -name '*win_amd64.whl' -exec cp {} ../dist/win/ \;
-          ls -lh ../dist/*
-          python - <<'PY'
-          from pathlib import Path
-          import os
-          for dest in [os.environ['PLATFORM']]:
-              files = list((Path('../dist')/dest).glob('*.whl'))
-              assert len(files) == 3, files
-          PY
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && steps.wheels.outcome == 'success' }}
-        with:
-          name: gui-win-${{ matrix.platform }}
-          path: dist/${{ matrix.platform }}/
-          if-no-files-found: error
-          retention-days: 3
-
   run:
-    needs: test
     if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
@@ -90,25 +23,30 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forrestthewoods/superdex
-          ref: 5edfc36719f9ed4754492a2af053bc30c07fcec2
+          ref: 7ad43da0fcbf6317f5a987d623e989b02c434666
           path: superdex
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: supplement-win-${{ matrix.platform }}
-          run-id: 52893083468
+          name: supplement-linux
+          run-id: 52869269979
           github-token: ${{ github.token }}
-          path: wheels
+          path: supplement
       - uses: actions/download-artifact@v4
         with:
-          name: gui-win-${{ matrix.platform }}
-          path: wheels
+          name: superdex-wheels-from-linux
+          run-id: 52870715958
+          github-token: ${{ github.token }}
+          path: main
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Check installations, precision and loading on each target
         shell: bash
         run: |
+          mkdir wheels
+          cp supplement/${{ matrix.platform }}/superdex_{recorder*,lab-*}.whl wheels/
+          cp main/${{ matrix.platform }}/*.whl wheels/
           ls -lh wheels/
           python -c 'from pathlib import Path; assert len(list(Path("wheels").glob("*.whl")))==10'
           python -m venv env
