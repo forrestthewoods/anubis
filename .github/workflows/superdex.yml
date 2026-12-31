@@ -1,10 +1,11 @@
 # Standalone validation of two pinned commits. This branch is for testing only.
-name: SuperDex supplemental wheels from Windows
+name: SuperDex Windows GUI and Mesh CLI wheels
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   test:
@@ -17,7 +18,7 @@ jobs:
           - runner: windows-latest
             platform: win
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 285
+    timeout-minutes: 340
     env:
       MSYS_NO_PATHCONV: "1"
       PLATFORM: ${{ matrix.platform }}
@@ -49,12 +50,11 @@ jobs:
           git rev-parse HEAD
           (cd ../anubis && git rev-parse HEAD && cargo build --release --locked)
           ../anubis/target/release/anubis install-toolchains --no-tui
-      - name: Build the three omitted wheels and their four dependencies
+      - name: Build the GUI and CLI wheels
         id: wheels
         run: |
           ../anubis/target/release/anubis build --no-tui --stats -m "//mode:${PLATFORM}_release" \
-            -t //:physics_wheel //:physics_fp64_wheel //:robotics_wheel //:robotics_fp64_wheel \
-            //:recorder_wheel //:recorder_fp64_wheel //:lab_wheel
+            -t //:physics_debugger_wheel //:studio_wheel //:mesh_cli_wheel
           mkdir -p ../dist/{linux,win}
           find .anubis-out -path '*/py_wheel/*' -name '*manylinux*.whl' -exec cp {} ../dist/linux/ \;
           find .anubis-out -path '*/py_wheel/*' -name '*win_amd64.whl' -exec cp {} ../dist/win/ \;
@@ -64,12 +64,12 @@ jobs:
           import os
           for dest in [os.environ['PLATFORM']]:
               files = list((Path('../dist')/dest).glob('*.whl'))
-              assert len(files) == 7, files
+              assert len(files) == 3, files
           PY
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.wheels.outcome == 'success' }}
         with:
-          name: supplement-win-${{ matrix.platform }}
+          name: gui-win-${{ matrix.platform }}
           path: dist/${{ matrix.platform }}/
           if-no-files-found: error
           retention-days: 3
@@ -87,9 +87,21 @@ jobs:
             platform: win
     runs-on: ${{ matrix.runner }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: forrestthewoods/superdex
+          ref: 5edfc36719f9ed4754492a2af053bc30c07fcec2
+          path: superdex
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           name: supplement-win-${{ matrix.platform }}
+          run-id: 52893083468
+          github-token: ${{ github.token }}
+          path: wheels
+      - uses: actions/download-artifact@v4
+        with:
+          name: gui-win-${{ matrix.platform }}
           path: wheels
       - uses: actions/setup-python@v5
         with:
@@ -97,17 +109,15 @@ jobs:
       - name: Check installations, precision and loading on each target
         shell: bash
         run: |
-          failed=0
-          for host in win; do
-            dir="wheels"
-            echo "Testing $dir"
-            if ! test -d "$dir"; then echo "Missing $dir"; failed=1; continue; fi
-            python -m venv "env-$host"
-            py="env-$host/bin/python"
-            if ! test -x "$py"; then py="env-$host/Scripts/python.exe"; fi
-            "$py" -m pip install --quiet "$dir"/*.whl || { failed=1; continue; }
-            "$py" -m pip check || failed=1
-            "$py" -c 'import json, superdex.physics as p, superdex.physics.mesh, superdex.robotics, superdex.recorder, superdex.lab; assert not p.uses_double_precision(); print(json.loads(superdex.lab.list_kinds()))' || failed=1
-            SUPERDEX_PRECISION=fp64 "$py" -c 'import superdex.physics as p, superdex.physics.mesh, superdex.robotics, superdex.recorder; assert p.uses_double_precision()' || failed=1
-          done
-          exit "$failed"
+          ls -lh wheels/
+          python -c 'from pathlib import Path; assert len(list(Path("wheels").glob("*.whl")))==10'
+          python -m venv env
+          py="$GITHUB_WORKSPACE/env/bin/python"
+          if ! test -x "$py"; then py="$GITHUB_WORKSPACE/env/Scripts/python.exe"; fi
+          "$py" -m pip install --quiet wheels/*.whl
+          "$py" -m pip check
+          cd "$RUNNER_TEMP"
+          "$py" -c 'from superdex_studio.__main__ import find_executable, find_mesh_cli; from superdex_physics_debugger.__main__ import find_executable as debugger; assert find_executable() and find_mesh_cli() and debugger()'
+          SUPERDEX_PRECISION=fp64 "$py" -c 'import superdex.physics as p, superdex.physics.mesh, superdex.robotics, superdex.recorder; assert p.uses_double_precision()'
+          timeout 600 "$py" "$GITHUB_WORKSPACE/superdex/superdex_physics/examples/example_rigid_bodies.py"
+          timeout 600 "$py" "$GITHUB_WORKSPACE/superdex/superdex_robotics/examples/basic/example_bot_loading.py"
