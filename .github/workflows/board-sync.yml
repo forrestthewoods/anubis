@@ -1,7 +1,7 @@
 name: Board sync
 
 # Copies issue labels onto the Anubis Issue Tracker board (user project #8).
-# Labels are the source of truth; see .claude/skills/issue-workflow/SKILL.md.
+# Labels are the source of truth; see .agents/skills/issue-workflow/SKILL.md.
 # Each run rebuilds every card from labels, so missed or out-of-order runs heal
 # on the next one. The schedule is the safety net.
 

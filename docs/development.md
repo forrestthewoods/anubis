@@ -1,10 +1,10 @@
-# CLAUDE.md
+# Anubis development guide
 
-This file provides guidance to Claude Code when working with code in this repository.
+See [AGENTS.md](../AGENTS.md) for project instructions. File paths below are relative to the repository root.
 
 ## Project Overview
 
-Anubis is a Rust-based build system for C/C++ projects. It uses a custom DSL called **Papyrus** for configuration files (named `ANUBIS`). The system supports cross-platform compilation using LLVM/Clang toolchains with Windows and Linux targets.
+Anubis is a Rust-based build system for C/C++ projects. It uses a custom DSL called **Papyrus** for configuration files (named `ANUBIS`). The system supports cross-platform compilation using LLVM/Clang toolchains with Windows, Linux, macOS and Emscripten targets.
 
 ## Build Commands
 
@@ -13,10 +13,10 @@ Anubis is a Rust-based build system for C/C++ projects. It uses a custom DSL cal
 cargo build --release
 
 # Run tests
-cargo test
+cargo test --release --workspace --locked
 
 # Build a target using Anubis
-cargo run --release -- build -m //mode:win_dev -t //samples/basic/simple_cpp:simple_cpp
+cargo run --release -- build -m //mode:win_dev -t //samples/basic/trivial_cpp:main
 
 # Format every ANUBIS file in the project (run now and then; not checked in CI)
 cargo run --release -- fmt
@@ -30,7 +30,7 @@ cargo run --release -- install-toolchains --only llvm_linux  # One entry from na
 
 - `build`: Build targets
   - `-m, --mode`: Mode target (e.g., `//mode:win_dev`, `//mode:linux_dev`). Several build every target in each. None builds modeless, which only rules whose `needs_mode()` is false allow (`archive_zip`, `archive_7z`); such a rule can pick a mode per dep with `JobContext::with_mode`
-  - `-t, --targets`: Target(s) to build (e.g., `//samples/basic/simple_cpp:simple_cpp`)
+  - `-t, --targets`: Target(s) to build (e.g., `//samples/basic/trivial_cpp:main`)
   - `-l, --log-level`: Log level (`error`, `warn`, `info`, `debug`, `trace`)
   - `--workers`: Number of parallel workers (default: physical CPU count)
   - `--no-cache`: Skip the build cache and run every action
@@ -38,11 +38,11 @@ cargo run --release -- install-toolchains --only llvm_linux  # One entry from na
   - `--outputs-json <file>`: After the build, write each target's output files (a shared library or extension plus its runtime shared libraries, or an executable plus its runtime shared libraries and `resources`) and mode vars as JSON. For a `py_package`: its files with their destinations, `native_dir` and wheel tag. For a `py_wheel`: the `.whl`
   - `-p, --profile <file>`: Write a Chrome trace (Perfetto, chrome://tracing): worker, job, compile/link/archive and one `subprocess` span per tool run
 - `resolve`: Print what targets resolve to (`select`, `glob`, `RelPath`, `+` evaluated) as JSON, for debugging and for tools that read the build without parsing Papyrus: `resolve -m //mode:linux_dev -t //samples/...` prints `[{"mode", "target", "vars", "rule"}]`, where `rule` is the target's fields plus `"type"` (its rule), paths relative to the root with `/`, targets as `//dir:name`. Fields as written, not the effective compile args. A target a pattern found that doesn't resolve in a mode gets `"error"` instead of `"rule"`; a target named directly fails the command. The toolchain is a target like any other (`-t //toolchains:default`). Host-specific (`build_platform`/`build_arch`); a `py_package`'s `mode_vars` derived mode isn't shown (`papyrus::to_json`)
-- `targets`: List targets, e.g. `targets //samples/basic/simple_cpp` (one ANUBIS file) or `targets //samples/...` (recursive)
+- `targets`: List targets, e.g. `targets //samples/basic/trivial_cpp` (one ANUBIS file) or `targets //samples/...` (recursive)
 - `clean`: Delete everything Anubis writes: `.anubis-out`, `.anubis-temp` and the build cache (`.anubis-cache`). To rebuild from a warm cache instead, delete only `.anubis-out`
 - `gc`: Delete outputs and cache entries no build has used for `--max-age <days>` (default 30); `--dry-run` prints what would go. Also runs by itself at the end of any other command but `clean`, at most once a day, reporting on stderr (`src/gc.rs`)
 - `fmt`: Format ANUBIS files (`src/papyrus_fmt.rs`): every one under the project root, or the files given; `--check` lists unformatted files and fails. Works on the token stream, keeps comments and the author's line breaks, never reorders anything (list order matters: `deps` order is `-I` and link order), and refuses any change that would parse to a different value
-- `install-toolchains`: Install the toolchains pinned in `natron.toml` (`--only <name>`, `--dry-run`)
+- `install-toolchains`: Install the toolchains pinned in `natron.toml` (`--only <name>`, `--dry-run`). Run this before the first build. A dry run can download and cache inputs
 - `run`: Build and run a `cc_binary` or `py_env` (`-m`, `-t`, then `-- args`). The program gets the user's environment. An Emscripten program (`//mode:web_dev`) runs under the toolchain's node
 
 ### Windows Git Bash Path Fix
@@ -51,10 +51,10 @@ cargo run --release -- install-toolchains --only llvm_linux  # One entry from na
 
 ```bash
 # CORRECT - Git Bash on Windows:
-MSYS_NO_PATHCONV=1 cargo run --release -- build -m //mode:win_dev -t //samples/basic/simple_cpp:simple_cpp
+MSYS_NO_PATHCONV=1 cargo run --release -- build -m //mode:win_dev -t //samples/basic/trivial_cpp:main
 
 # WRONG - Will fail because // becomes /:
-cargo run --release -- build -m //mode:win_dev -t //samples/basic/simple_cpp:simple_cpp
+cargo run --release -- build -m //mode:win_dev -t //samples/basic/trivial_cpp:main
 ```
 
 This prefix is only needed for commands containing `//` target paths. Standard cargo commands (`cargo build`, `cargo test`, `install-toolchains`) don't need it.
@@ -214,13 +214,14 @@ toolchain(
 )
 ```
 
-### `cpp_binary`
+### `cc_binary`
 Builds an executable:
 ```papyrus
-cpp_binary(
+cc_binary(
     name = "my_app",
+    lang = "cpp",
     srcs = glob(["src/*.cpp"]),
-    deps = ["//libs/mylib:mylib"],
+    deps = Targets(["//libs/mylib:mylib"]),
     compiler_flags = ["-O2"],
     compiler_defines = ["DEBUG"],
     include_dirs = [RelPath("include")],
@@ -234,11 +235,12 @@ cpp_binary(
 `linker_flags` follow the toolchain's and are spelled like them: as the mode's linker takes them (lld-link, ld.lld, ld64.lld, or `emcc` for Emscripten targets; `-Wl,a,b` is split), so they usually sit in a `select` on `target_platform`. A file a flag names is in the link's cache key, whether it is its own argument (`"--pre-js", RelPath("pre.js")`), follows `=` (`"--version-script=" + RelPath("v.map")`) or `=@` (`link_inputs` in `cc_rules.rs`). A directory, or a file the linker finds some other way, is not.
 `resources` (Buck's name) are files the program reads at run time: hard-linked into its `bin/` dir at their path relative to the ANUBIS file's directory (`assets/cube.obj` -> `bin/assets/cube.obj`), and listed by `--outputs-json`, so wheels and `py_env` ship them too.
 
-### `cpp_static_library`
+### `cc_static_library`
 Builds a static library:
 ```papyrus
-cpp_static_library(
+cc_static_library(
     name = "mylib",
+    lang = "cpp",
     srcs = glob(["src/*.cpp"]),
     deps = [],
 
@@ -289,7 +291,7 @@ cc_prebuilt_library(
 `//mode:macos_dev` / `//mode:macos_release` build arm64 Mach-O from any host: clang plus `ld64.lld` invoked directly (`-arch arm64 -platform_version macos 13.3 <sdk> -syslibroot`), the system libc++, and a macOS SDK that Natron's `apple_sdk` provider unpacks from Apple's Command Line Tools package (`natron.toml` `macos_sdk`). The pin is the sha256 of the package's Payload, which survives Apple re-publishing the package under new URLs; if every listed URL fails, Natron searches Apple's software-update catalog for a package with that Payload. `natron apple-sdk list` shows available SDK packages, `natron apple-sdk pin <url>` prints the options for one. Shared libraries are `lib<name>.dylib` (install name `@rpath/lib<name>.dylib`, `-rpath @loader_path`). `frameworks` (`cc_binary`) / `public_frameworks` (libraries) link `-framework X`; the toolchain's `system_framework_dirs` are `-iframework` dirs and allowed by the `.d` check. With `dsymutil` set, each link also writes `<output>.dSYM` (an executable's is staged into `bin/` next to it). `//toolchains:darwin_builtins` builds compiler-rt's `os_version_check.c` (for `__builtin_available`) and is in every macOS link's `exe_deps`. Cache keys include the Natron install of any path argument (e.g. `-syslibroot`), since the linker reads SDK files no `.d` lists. Objective-C: `.m` sources compile with the C toolchain in any target, `.mm` (Objective-C++) needs `lang = "cpp"`; both get the toolchain's `objc_flags` (`-fobjc-arc`). macOS-only samples live in `samples/macos/` (`objc`: `.m` + `.mm`, Foundation, Metal). NASM is x86-only, so NASM rules fail in arm64 modes: build the `:main` targets, not `//samples/basic/...`, for macOS. With `deploy_mode = "copy"` the cache key takes the SDK's fingerprint from `toolchains/.natron-state.toml`, so hand-edits to a copied SDK aren't seen.
 
 ### Emscripten targets (WebAssembly)
-`//mode:web_dev` / `//mode:web_release` (`target_platform = "emscripten"`, `target_arch = "wasm32"`) build programs for browsers and node from any host. Design doc: https://claude.ai/artifact/DELmThH5GUYviuG2Kb8AqC. The toolchain is Emscripten's own release package (`natron.toml` `emscripten_*`: its clang, `wasm-ld`, `llvm-ar`, Binaryen, the `emcc` scripts, the sysroot and prebuilt system libraries), plus node and the Natron Python.
+`//mode:web_dev` / `//mode:web_release` (`target_platform = "emscripten"`, `target_arch = "wasm32"`) build programs for browsers and node from any host. The toolchain is Emscripten's own release package (`natron.toml` `emscripten_*`: its clang, `wasm-ld`, `llvm-ar`, Binaryen, the `emcc` scripts, the sysroot and prebuilt system libraries), plus node and the Natron Python.
 - **Compiles** are ordinary: Emscripten's clang, called directly with the flags `emcc -c -v` shows (`toolchains/ANUBIS`), so the `.d` check, declared headers and the cache work as on any platform. Every object is built with `-fwasm-exceptions` (one exception model per program) and `-msimd128`. On an Emscripten bump, compare those flags and include dirs with `emcc -c -v` again.
 - **Links** (`LinkerFlavor::Emscripten`) run the toolchain's `linker` (`emcc.py` for C, `em++.py` for C++) under Python with `--em-config` naming a file Anubis writes (`src/rules/emscripten.rs`). `emcc` runs `wasm-ld`, generates the JavaScript that hosts the module (only what the module imports, plus inline `EM_ASM` JavaScript taken from the objects) and optimizes both. Outputs: `<name>.js` and `<name>.wasm` (absent with `-sSINGLE_FILE`), both staged into `bin/` and listed by `--outputs-json`. Emscripten's settings (`-sMODULARIZE=1`, `-sENVIRONMENT=node`, `--pre-js file`) are per program: put them in the `cc_binary`'s `linker_flags`.
 - **Hermetic:** the config sets `FROZEN_CACHE`, so `emcc` uses only the system libraries the package ships and fails on one it would have to build (LTO variants, a port such as `-sUSE_SDL=2`): a link builds nothing, downloads nothing and writes nothing into the install. Objects compiled with `-flto` still link (against the non-LTO system libraries). `emcc` reads many `EMCC_*`/`EM_*` variables; like every tool it gets an empty environment. Its scratch files go to `.anubis-temp/emscripten`.
@@ -307,27 +309,12 @@ macos_app(
 )
 ```
 
-### `zig_libc`
-Extracts Zig's bundled libc and runtime libraries for cross-compilation:
-```papyrus
-zig_glibc(
-    name = "linux_libc_cpp",
-    target = "x86_64-linux-gnu",      # Target triple
-    lang = "c++",                      # "c" or "c++"
-    glibc_version = "2.28",           # Optional glibc version
-    zig_exe = RelPath("zig/0.15.2/bin/windows_x64/zig.exe"),
-)
-```
+### Linux glibc
 
-Use as a dependency in `cc_binary` to link against libc for Linux cross-compilation:
-```papyrus
-cc_binary(
-    name = "my_linux_app",
-    lang = "cpp",
-    srcs = ["main.cpp"],
-    deps = ["//toolchains:linux_libc_cpp"],  # Links Zig's libc
-)
-```
+The Linux toolchain selects glibc through its link dependencies. Keep application
+rules independent of that implementation. See `toolchains/ANUBIS` for the exact
+rule fields, target triple and glibc baseline used by this checkout. Keep the
+header configuration and linked symbol versions in sync.
 
 ### `archive_zip` / `archive_7z`
 Package files into a reproducible `.zip` (deflate, fixed timestamp, mode 0644) or `.7z` (one solid LZMA2 block, no dates or attributes). Entries are sorted and named relative to the `ANUBIS` file's directory, under optional `prefix`; optional `level` is 0-9. One rule per format (`src/rules/archive_rules.rs`, shared via the `ArchiveFormat` trait), since formats have different settings. Need no mode: `anubis build -t //samples/basic/nasm_c:src` writes `.anubis-out/modeless/nasm_c_src_<hash>/zip/src.zip` (7z: `<target dir>/7z/<name>.7z`). Packaging other rules' outputs (built in chosen modes) is the planned next step.
@@ -361,7 +348,7 @@ py_package(
 )
 ```
 
-`py_wheel` (`src/rules/py_wheel.rs`) makes a wheel, as a normal build target: `anubis build -m //mode:linux_release_static -m //mode:win_release -t //samples/python/hello_uv:wheel` writes both wheels (`.anubis-out/<mode>_<hash>/<dirname>_<target>_<hash>/py_wheel/<name>-<version>-<tag>.whl`, listed by `--outputs-json`), so a `win_amd64` wheel is built on Linux. There is no `wheel` command (removed Nov 15: Forrest wants no specialized commands). Two cached actions: (1) **hatchling**, pinned in `natron.toml` with its five dependencies (`PyToolchain.hatchling`, the directories put on `sys.path`), runs under the toolchain's interpreter in `project` with an empty environment and no network, and writes a pure wheel with all the metadata; `srcs` plus `project`'s `pyproject.toml` are its inputs. (2) Anubis writes the final wheel: the same entries plus the package's native files under `native_dir`, the toolchain's tag (`PyToolchain.wheel_tag`, e.g. `cp312-cp312-manylinux_2_28_x86_64`: the toolchain's Python and glibc) in `WHEEL` and the file name, and a new `RECORD`. Anubis never reads `pyproject.toml`; only hatchling projects are supported; the project's backend must know nothing of the native code (no build hook; the `hatch-anubis` hook and `ANUBIS_MODE`/`ANUBIS_EXE`/`ANUBIS_SKIP_NATIVE` were removed Nov 15, plan: https://claude.ai/artifact/NMyHaXhD81A88GaELoM6Ds). Design doc: https://claude.ai/artifact/LBrQt1mjKEkQFFyHtxkVfS, review: https://claude.ai/artifact/L9LnTgstXk3JSgvwfaj4tN
+`py_wheel` (`src/rules/py_wheel.rs`) makes a wheel, as a normal build target: `anubis build -m //mode:linux_release_static -m //mode:win_release -t //samples/python/hello_uv:wheel` writes both wheels (`.anubis-out/<mode>_<hash>/<dirname>_<target>_<hash>/py_wheel/<name>-<version>-<tag>.whl`, listed by `--outputs-json`), so a `win_amd64` wheel is built on Linux. There is no `wheel` command (removed Nov 15: Forrest wants no specialized commands). Two cached actions: (1) **hatchling**, pinned in `natron.toml` with its five dependencies (`PyToolchain.hatchling`, the directories put on `sys.path`), runs under the toolchain's interpreter in `project` with an empty environment and no network, and writes a pure wheel with all the metadata; `srcs` plus `project`'s `pyproject.toml` are its inputs. (2) Anubis writes the final wheel: the same entries plus the package's native files under `native_dir`, the toolchain's tag (`PyToolchain.wheel_tag`, e.g. `cp312-cp312-manylinux_2_28_x86_64`: the toolchain's Python and glibc) in `WHEEL` and the file name, and a new `RECORD`. Anubis never reads `pyproject.toml`; only hatchling projects are supported; the project's backend must know nothing of the native code (no build hook; the `hatch-anubis` hook and `ANUBIS_MODE`/`ANUBIS_EXE`/`ANUBIS_SKIP_NATIVE` were removed Nov 15).
 ```papyrus
 py_wheel(
     name = "wheel",
@@ -408,7 +395,7 @@ ifs_stub_library(
 ## Target Paths
 
 Targets use the format `//path/to/dir:target_name`:
-- `//samples/basic/simple_cpp:simple_cpp` - Example binary target
+- `//samples/basic/trivial_cpp:main` - Example binary target
 - `//mode:win_dev` - Windows development mode
 - `//toolchains:default` - Default toolchain
 - `:relative_target` - Target in same directory
@@ -430,7 +417,7 @@ anubis/
 │   └── windows_kits/       # Windows SDK
 ├── samples/
 │   ├── basic/              # Self-contained sample projects
-│   │   ├── simple_cpp/     # Basic C++ example
+│   │   ├── trivial_cpp/    # Basic C++ example
 │   │   ├── trivial_c/      # Minimal C example
 │   │   ├── trivial_cpp/    # Minimal C++ example
 │   │   ├── staticlib_cpp/  # Static library example
@@ -470,8 +457,8 @@ Outputs don't depend on where the workspace is (#272; `tools/relocation_test.sh`
 
 The build system uses a parallel job execution model:
 
-1. **Jobs** have IDs, descriptions, and job functions returning `JobFnResult`
-2. **Results**: `Success(Arc<dyn JobResult>)`, `Error(anyhow::Error)`, or `Deferred(JobDeferral)`
+1. **Jobs** have IDs, descriptions, and job functions returning `anyhow::Result<JobOutcome>`
+2. **Results**: `JobOutcome::Success(Arc<dyn JobArtifact>)` or `JobOutcome::Deferred(JobDeferral)`. Failures return `Err`
 3. **Deferred Pattern**: Jobs can create child jobs and defer their completion until dependencies finish. Used for compile-then-link workflows.
 4. **Worker Pool**: Uses `num_cpus::get_physical()` workers by default
 5. **Caching**: Jobs are cached by `(mode, target, substep)` to avoid recompilation
@@ -517,7 +504,7 @@ Key crates:
 
 ## Development Notes
 
-- GitHub issues follow `.claude/skills/issue-workflow/SKILL.md`: triage values live in labels, and `.github/workflows/board-sync.yml` copies them onto the Issue Tracker board. An issue rated `worth: yes` needs a `## Plan` section in its body before it is Triaged. Forrest's feedback on a plan moves the issue to `status: update-plan` (he may drag the card; the sync adopts Status drags): revise the plan from his comments, then back to Triaged
+- GitHub issues follow `.agents/skills/issue-workflow/SKILL.md`: triage values live in labels, and `.github/workflows/board-sync.yml` copies them onto the Issue Tracker board. An issue rated `worth: yes` needs a `## Plan` section in its body before it is Triaged. Forrest's feedback on a plan moves the issue to `status: update-plan` (he may drag the card; the sync adopts Status drags): revise the plan from his comments, then back to Triaged
 - Every PR description opens with the triage table in `.github/pull_request_template.md` (kind, fixes, severity, size, complexity, confidence, risk, user-visible); the skill defines the fields
 - Environment variables: every build tool (compiler, linker, archiver, NASM, Zig, `anubis_cmd` tools) is started with an empty environment (`run_command_verbose`), so a build can't depend on the user's. Anubis itself, and what `anubis run` starts on the user's behalf (their program, uv), keep it. Anubis and Natron decide nothing from a variable; `src/tests/env_guard_tests.rs` fails on any new use outside its allow-list. `natron.toml` expands only a leading `~`
 - Build outputs go to `.anubis-out/`; the build cache lives in `.anubis-cache/`
