@@ -538,9 +538,14 @@ mod tests {
             (m.len(), m.modified().unwrap())
         };
 
-        // The sources were just written, so they may have changed while the archive was: not stored.
+        // A source modified after the build started may have changed while the archive was written: not
+        // stored. Its time is set ahead, since a slow machine could make a just-written one look old.
+        let set_modified = |t| std::fs::File::options().write(true).open(&srcs[0]).unwrap().set_modified(t).unwrap();
+        let now = std::time::SystemTime::now();
+        set_modified(now + std::time::Duration::from_secs(3600));
         let (zip, hits, misses) = build("//pkg:m", None);
         assert_eq!((hits, misses), (0, 1));
+        set_modified(now);
         std::thread::sleep(std::time::Duration::from_millis(50));
         let (_, hits, misses) = build("//pkg:m", None);
         assert_eq!((hits, misses), (0, 1), "a result built from fresh sources must not be stored");
