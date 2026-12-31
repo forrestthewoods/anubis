@@ -1,152 +1,163 @@
-# SuperDex: build its Python wheels with Anubis and use them.
-#
-# The Anubis port of SuperDex lives on branch `anubis-build-v1.2` of
-# github.com/forrestthewoods/superdex (a SuperDex workspace with its own
-# ANUBIS files, mode/ and toolchains/, never part of this repo). Each host
-# (Linux, Windows) checks it out next to this repo, builds this Anubis, and
-# builds the wheels for both targets (Linux wheels use linux_release, Windows
-# wheels win_release). Then each OS installs every host's wheels into
-# a stock CPython 3.12 and runs two examples.
-#
-# Manual only (Actions tab, "SuperDex", Run workflow). `wheels: core` builds
-# superdex-physics and superdex-robotics; `all` adds the fp64 twins, the
-# debugger, studio and mesh-cli (OpenCASCADE: much longer).
-name: SuperDex
-
+# Standalone validation of two pinned commits. This branch is for testing only.
+name: SuperDex supplement
 on:
   workflow_dispatch:
-    inputs:
-      superdex_ref:
-        description: 'forrestthewoods/superdex commit or branch (the Anubis port)'
-        default: de97d6234e64ac0f73c6c8d952e9fcc8f6a814d4
-      wheels:
-        description: 'Which wheels'
-        type: choice
-        default: core
-        options: [core, all]
 
-concurrency:
-  group: superdex-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  CARGO_TERM_COLOR: always
-  SUPERDEX_REF: ${{ inputs.superdex_ref || 'de97d6234e64ac0f73c6c8d952e9fcc8f6a814d4' }}
-  WHEELS: ${{ inputs.wheels || 'core' }}
+permissions:
+  contents: read
 
 jobs:
-  build:
+  test:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - host: linux
-            runner: ubuntu-latest
-          - host: windows
-            runner: windows-latest
+          - runner: ubuntu-latest
+            platform: linux
+          - runner: windows-latest
+            platform: win
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 240
+    timeout-minutes: 180
+    env:
+      MSYS_NO_PATHCONV: "1"
+      PLATFORM: ${{ matrix.platform }}
     defaults:
       run:
         shell: bash
-    env:
-      MSYS_NO_PATHCONV: "1"
+        working-directory: superdex
     steps:
       - uses: actions/checkout@v4
         with:
           path: anubis
+          ref: 4f48bc717dfc5b316d7f58c11576908fd41cebee
+          persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: forrestthewoods/superdex
-          ref: ${{ env.SUPERDEX_REF }}
+          ref: de97d6234e64ac0f73c6c8d952e9fcc8f6a814d4
           path: superdex
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: anubis
-      - name: Build anubis
-        working-directory: anubis
-        run: cargo build --release
-      - name: Install SuperDex's toolchains
-        working-directory: superdex
-        run: ../anubis/target/release/anubis install-toolchains --no-tui
-      - name: Build the wheels for Linux and Windows
-        working-directory: superdex
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build pinned Anubis and install the downstream toolchains
         run: |
-          T="//:physics_wheel //:robotics_wheel"
-          if [ "$WHEELS" = all ]; then
-            T="$T //:physics_fp64_wheel //:robotics_fp64_wheel //:physics_debugger_wheel //:studio_wheel //:mesh_cli_wheel"
-          fi
-          start=$(date +%s)
-          ../anubis/target/release/anubis build --no-tui --stats \
-            -m //mode:linux_release //mode:win_release -t $T
-          echo "wheel build: $(( $(date +%s) - start ))s"
-      - name: Collect
-        working-directory: superdex
+          git rev-parse HEAD
+          (cd ../anubis && git rev-parse HEAD && cargo build --release --locked)
+          ../anubis/target/release/anubis install-toolchains --no-tui
+      - name: Native suites including the five SIMD regressions
+        id: native
         run: |
-          mkdir -p ../dist/linux ../dist/win
+          mkdir -p reports
+          export MOCHI_ASSETS_PATH="$(pwd -W 2>/dev/null || pwd)/assets/"
+          export SUPERDEX_PREVIOUS_RERUN_EPISODE="$(pwd -W 2>/dev/null || pwd)/superdex_recorder/test/fixtures/previous_rerun_episode.rrd"
+          failed=0
+          check_suite() {
+            local target="$1" name="${1##*:}"
+            echo "::group::$name"
+            if timeout 2400 ../anubis/target/release/anubis run --no-tui -m "//mode:${PLATFORM}_release" -t "$target" -- --gtest_output="xml:reports/$name.xml" >"reports/$name.log" 2>&1; then
+              tail -10 "reports/$name.log"
+            else
+              tail -50 "reports/$name.log"
+              failed=1
+            fi
+            echo '::endgroup::'
+          }
+          check_suite //superdex_physics/libraries/mochi/mochi_core:mochi_core_test
+          check_suite //superdex_physics/libraries/mochi/mochi_physics:mochi_physics_test
+          check_suite //superdex_robotics:superdex_robotics_test
+          check_suite //superdex_physics/libraries/mochi/mochi_physics:mochi_physics_differentiable_test
+          check_suite //superdex_lab:superdex_lab_test
+          for suite in core physics restorer frame_bank frames reader robotics frame_bank_recording render_models; do
+            check_suite "//superdex_recorder:superdex_recorder_${suite}_test"
+          done
+          python - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          cases = set()
+          reports = list(Path('reports').glob('*.xml'))
+          for path in sorted(reports):
+              doc = ET.parse(path)
+              ran = [tc for tc in doc.iter('testcase') if tc.get('status') == 'run' and tc.find('skipped') is None and tc.find('failure') is None]
+              print(path.stem, len(ran), 'passed')
+              assert ran, path
+              if path.stem == 'mochi_core_test':
+                  cases = {tc.get('classname') + '.' + tc.get('name') for tc in ran}
+          expected = {x+'.RcpSqrtApprox' for x in ['Vec2d','Vec4r','Vec8r','Vec16r']} | {'Vec2d.Ln'}
+          print('SIMD successes', sorted(expected & cases))
+          assert expected <= cases, expected - cases
+          assert len(reports) == 14, len(reports)
+          PY
+          exit "$failed"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: native-reports-${{ matrix.platform }}
+          path: superdex/reports
+          retention-days: 3
+      - name: Build the three omitted wheels and their four dependencies
+        if: ${{ !cancelled() && steps.native.outcome != 'skipped' }}
+        id: wheels
+        run: |
+          ../anubis/target/release/anubis build --no-tui --stats -m //mode:linux_release //mode:win_release \
+            -t //:physics_wheel //:physics_fp64_wheel //:robotics_wheel //:robotics_fp64_wheel \
+            //:recorder_wheel //:recorder_fp64_wheel //:lab_wheel
+          mkdir -p ../dist/{linux,win}
           find .anubis-out -path '*/py_wheel/*' -name '*manylinux*.whl' -exec cp {} ../dist/linux/ \;
           find .anubis-out -path '*/py_wheel/*' -name '*win_amd64.whl' -exec cp {} ../dist/win/ \;
-          ls -l ../dist/*
+          ls -lh ../dist/*
+          python - <<'PY'
+          from pathlib import Path
+          for dest in ('linux', 'win'):
+              files = list((Path('../dist')/dest).glob('*.whl'))
+              assert len(files) == 7, files
+          PY
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.wheels.outcome == 'success' }}
         with:
-          name: superdex-wheels-from-${{ matrix.host }}
+          name: supplement-${{ matrix.platform }}
           path: dist/
           if-no-files-found: error
           retention-days: 3
 
   run:
-    needs: build
+    needs: test
     if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: linux
-            runner: ubuntu-latest
-          - os: win
-            runner: windows-latest
+          - runner: ubuntu-latest
+            platform: linux
+          - runner: windows-latest
+            platform: win
     runs-on: ${{ matrix.runner }}
-    defaults:
-      run:
-        shell: bash
     steps:
-      # Only for the examples and their assets; the code comes from the wheels.
-      - uses: actions/checkout@v4
-        with:
-          repository: forrestthewoods/superdex
-          ref: ${{ env.SUPERDEX_REF }}
-          path: superdex
       - uses: actions/download-artifact@v4
         with:
-          pattern: superdex-wheels-from-*
+          pattern: supplement-*
           path: wheels
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install each host's wheels and run the examples
-        timeout-minutes: 30
+      - name: Check installations, precision and loading on each target
+        shell: bash
         run: |
-          set -u
-          failed=0; summary=()
-          for d in wheels/superdex-wheels-from-*; do
-            host=${d##*-from-}
-            echo "=== ${{ matrix.os }} wheels from $host"
-            ls "$d/${{ matrix.os }}"
-            venv=$RUNNER_TEMP/venv-$host
-            python -m venv "$venv"
-            py=$venv/bin/python; [ -x "$py" ] || py=$venv/Scripts/python.exe
-            ok=1
-            "$py" -m pip install --quiet "$d/${{ matrix.os }}"/*.whl || ok=0
-            for ex in superdex/superdex_physics/examples/example_rigid_bodies.py \
-                      superdex/superdex_robotics/examples/basic/example_bot_loading.py; do
-              [ $ok = 1 ] || break
-              echo "--- $ex"
-              # Run from outside the checkout so only the installed packages import.
-              (cd "$RUNNER_TEMP" && timeout 600 "$py" "$GITHUB_WORKSPACE/$ex") || ok=0
-            done
-            if [ $ok = 1 ]; then summary+=("PASS  ${{ matrix.os }} wheels from $host")
-            else summary+=("FAIL  ${{ matrix.os }} wheels from $host"); failed=1; fi
+          failed=0
+          for host in linux win; do
+            dir="wheels/supplement-$host/${{ matrix.platform }}"
+            echo "Testing $dir"
+            if ! test -d "$dir"; then echo "Missing $dir"; failed=1; continue; fi
+            python -m venv "env-$host"
+            py="env-$host/bin/python"
+            if ! test -x "$py"; then py="env-$host/Scripts/python.exe"; fi
+            "$py" -m pip install --quiet "$dir"/*.whl || { failed=1; continue; }
+            "$py" -m pip check || failed=1
+            "$py" -c 'import json, superdex.physics as p, superdex.physics.mesh, superdex.robotics, superdex.recorder, superdex.lab; assert not p.uses_double_precision(); print(json.loads(superdex.lab.list_kinds()))' || failed=1
+            SUPERDEX_PRECISION=fp64 "$py" -c 'import superdex.physics as p, superdex.physics.mesh, superdex.robotics, superdex.recorder; assert p.uses_double_precision()' || failed=1
           done
-          echo; echo "=== Results"; printf '%s\n' "${summary[@]}"
-          exit $failed
+          exit "$failed"
