@@ -1,5 +1,5 @@
 # Standalone validation of two pinned commits. This branch is for testing only.
-name: SuperDex core and physics
+name: SuperDex Windows core with LLVM half conversions
 on:
   workflow_dispatch:
 
@@ -12,8 +12,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ubuntu-latest
-            platform: linux
           - runner: windows-latest
             platform: win
     runs-on: ${{ matrix.runner }}
@@ -34,7 +32,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forrestthewoods/superdex
-          ref: de97d6234e64ac0f73c6c8d952e9fcc8f6a814d4
+          ref: 5edfc36719f9ed4754492a2af053bc30c07fcec2
           path: superdex
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
@@ -70,7 +68,6 @@ jobs:
             echo '::endgroup::'
           }
           check_suite //superdex_physics/libraries/mochi/mochi_core:mochi_core_test
-          check_suite //superdex_physics/libraries/mochi/mochi_physics:mochi_physics_test
           python - <<'PY'
           from pathlib import Path
           import xml.etree.ElementTree as ET
@@ -86,7 +83,7 @@ jobs:
           expected = {x+'.RcpSqrtApprox' for x in ['Vec2d','Vec4r','Vec8r','Vec16r']} | {'Vec2d.Ln'}
           print('SIMD successes', sorted(expected & cases))
           assert expected <= cases, expected - cases
-          assert len(reports) == 2, len(reports)
+          assert len(reports) == 1, len(reports)
           PY
           if [ "$PLATFORM" = linux ]; then
             binary=$(find .anubis-out -type f -path '*/bin/mochi_core_test' -print -quit)
