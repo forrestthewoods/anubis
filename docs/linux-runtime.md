@@ -75,8 +75,8 @@ Also exercise deployed programs on the oldest supported system.
 ## Checking SuperDex
 
 The [SuperDex fork](https://github.com/forrestthewoods/superdex/tree/anubis)
-keeps the Anubis port on `anubis`, based on the upstream default branch
-[`stable`](https://github.com/facebookresearch/project_superdex/tree/stable).
+keeps the Anubis port on `anubis`, based on upstream
+[`main`](https://github.com/facebookresearch/project_superdex/tree/main).
 The [manual SuperDex workflow](../.github/workflows/superdex.yml) pins a
 commit on the fork. Update its `superdex_ref` default after validating a
 new port. An override can name a branch, which the workflow resolves once

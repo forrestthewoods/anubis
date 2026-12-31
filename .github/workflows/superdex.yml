@@ -9,7 +9,7 @@ on:
     inputs:
       superdex_ref:
         description: 'Commit or branch of forrestthewoods/superdex (pin from anubis)'
-        default: 768f5511cdef61569aa36ba3bf06d2b6b780e242
+        default: b9a7bb43d52f15b7cb5d882b22d7834685141b9f
         required: true
       wheels:
         description: 'core (two wheels) or all (ten wheels and native tests)'
