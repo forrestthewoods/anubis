@@ -71,3 +71,28 @@ Review `GENERATOR_VERSION` when changing generated output. On Linux run
 `cargo test --release --test linux_runtime -- --ignored` with toolchains
 installed. It inspects ELF imports and exports and runs both C++ runtime modes.
 Also exercise deployed programs on the oldest supported system.
+
+## Checking SuperDex
+
+The [SuperDex fork](https://github.com/forrestthewoods/superdex/tree/anubis)
+keeps the Anubis port on `anubis`, based on the upstream default branch
+[`stable`](https://github.com/facebookresearch/project_superdex/tree/stable).
+The [manual SuperDex workflow](../.github/workflows/superdex.yml) pins a
+commit on the fork. Update its `superdex_ref` default after validating a
+new port. An override can name a branch, which the workflow resolves once
+so every builder and test runner uses the same checkout.
+
+Choose the Anubis branch to test under **Actions → SuperDex → Run workflow**.
+For the CLI, specify both inputs explicitly when testing a PR with a new pin.
+
+```sh
+gh workflow run superdex.yml --ref "$ANUBIS_BRANCH" -f superdex_ref="$SUPERDEX_SHA" -f wheels=all
+```
+
+- `core` builds Physics and Robotics for both targets on both hosts.
+- `all` builds ten wheels per host and target, checks FP64 imports, Lab,
+  Recorder and packaged executables, and runs 14 native suites per host.
+  Allow several hours. Native reports include the GoogleTest XML and logs.
+- Both choices install each artifact set separately in Python 3.12, check
+  dependencies and run the rigid-body and robot-loading examples. Missing
+  host artifacts fail their installation jobs.
