@@ -10,7 +10,7 @@
 //! - `nasm_rules`: NASM assembly rules (nasm_objects)
 //! - `py_rules`: `py_env` (experimental): run Python in a uv project with Anubis-built natives
 //! - `py_wheel`: `py_wheel` (experimental): a Python wheel that carries a `py_package`'s native files
-//! - `zig_rules`: Zig libc extraction rules for cross-compilation
+//! - `glibc_rules`: `glibc`, Linux's C library (stub libraries, start files) from Zig's glibc data and sources
 //! - `archive_rules`: `archive_zip` and `archive_7z`, packaging files for distribution (need no mode)
 //! - `apple_rules`: `macos_app` application bundles
 //! - `stage`: staged directories (an executable next to its runtime libraries, an app bundle), keyed and redone whole
@@ -21,6 +21,7 @@ pub mod declared_headers;
 pub mod cc_rules;
 pub mod cmd_rules;
 pub mod emscripten;
+pub mod glibc_rules;
 pub mod ifs_rules;
 pub mod lib_overlay;
 pub mod nasm_rules;
@@ -28,5 +29,4 @@ pub mod py_rules;
 pub mod py_wheel;
 pub mod rule_utils;
 pub mod stage;
-pub mod zig_rules;
 pub mod archive_rules;

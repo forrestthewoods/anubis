@@ -25,11 +25,9 @@ for ws in "$A" "$B"; do
   ) > "$TMP/build.log" 2>&1 || { echo "FAIL build in $ws"; tail -20 "$TMP/build.log"; exit 1; }
 done
 
-# Zig's own cache (zig_glibc/.../zig/) is left out: what a link uses from it
-# is compared as part of every executable.
 cd "$A/.anubis-out"
-find . -type f \( -name '*.o' -o -name '*.obj' -o -name '*.a' -o -name '*.lib' -o -name '*.so' -o -name '*.dll' \
-  -o -name '*.dylib' -o -name '*.exe' -o -name '*.pdb' -o -path '*/bin/main' -o -name '*.js' -o -name '*.wasm' \) ! -path '*/zig/*' | sort > "$TMP/files"
+find . -type f \( -name '*.o' -o -name '*.obj' -o -name '*.a' -o -name '*.lib' -o -name '*.so' -o -name '*.so.[0-9]' -o -name '*.dll' \
+  -o -name '*.dylib' -o -name '*.exe' -o -name '*.pdb' -o -path '*/bin/main' -o -name '*.js' -o -name '*.wasm' \) | sort > "$TMP/files"
 status=0
 while IFS= read -r f; do
   cmp -s "$f" "$B/.anubis-out/$f" || { echo "FAIL differs: $f"; status=1; }

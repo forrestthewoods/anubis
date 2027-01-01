@@ -1,152 +1,160 @@
-# SuperDex: build its Python wheels with Anubis and use them.
-#
-# The Anubis port of SuperDex lives on branch `anubis-build` of
-# github.com/forrestthewoods/superdex (a SuperDex workspace with its own
-# ANUBIS files, mode/ and toolchains/, never part of this repo). Each host
-# (Linux, Windows) checks it out next to this repo, builds this Anubis, and
-# builds the wheels for both targets (Linux wheels use linux_release_static,
-# Windows wheels win_release). Then each OS installs every host's wheels into
-# a stock CPython 3.12 and runs two examples.
-#
-# Manual only (Actions tab, "SuperDex", Run workflow). `wheels: core` builds
-# superdex-physics and superdex-robotics; `all` adds the fp64 twins, the
-# debugger, studio and mesh-cli (OpenCASCADE: much longer).
+# Manual only. Core checks Physics and Robotics. All checks ten wheels,
+# including Studio and Mesh CLI, and runs the native suites on both hosts.
+# A single Windows job building both targets exceeded four hours. Keep
+# host/target pairs independent, with native tests on separate runners.
 name: SuperDex
 
 on:
   workflow_dispatch:
     inputs:
       superdex_ref:
-        description: 'forrestthewoods/superdex commit or branch (the Anubis port)'
-        default: f715b3c2de4ea328eb54339d186c0820f4b7198b
+        description: 'Commit or branch of forrestthewoods/superdex (pin from anubis)'
+        default: 7ed3f9e95acf49108331f2e10b9328faf883ea3e
+        required: true
       wheels:
-        description: 'Which wheels'
+        description: 'core (two wheels) or all (ten wheels and native tests)'
         type: choice
         default: core
         options: [core, all]
 
+permissions:
+  contents: read
+
 concurrency:
-  group: superdex-${{ github.ref }}
+  group: superdex-${{ github.ref }}-${{ inputs.wheels }}-${{ inputs.superdex_ref }}
   cancel-in-progress: true
 
-env:
-  CARGO_TERM_COLOR: always
-  SUPERDEX_REF: ${{ inputs.superdex_ref || 'f715b3c2de4ea328eb54339d186c0820f4b7198b' }}
-  WHEELS: ${{ inputs.wheels || 'core' }}
+defaults:
+  run:
+    shell: bash
 
 jobs:
+  # Resolve branch overrides once. The example jobs can start hours later.
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.pin.outputs.sha }}
+    steps:
+      - id: pin
+        env:
+          REF: ${{ inputs.superdex_ref }}
+        run: |
+          sha="$REF"
+          if [[ ! "$sha" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            git check-ref-format "refs/heads/$REF"
+            sha=$(git ls-remote --exit-code https://github.com/forrestthewoods/superdex.git "refs/heads/$REF" | cut -f1)
+          fi
+          echo "SuperDex $sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: resolve
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - host: linux
-            runner: ubuntu-latest
-          - host: windows
-            runner: windows-latest
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 240
-    defaults:
-      run:
-        shell: bash
-    env:
-      MSYS_NO_PATHCONV: "1"
+        host: [linux, win]
+        target: ${{ fromJSON(inputs.wheels == 'all' && '["linux","win","native"]' || '["linux","win"]') }}
+    runs-on: ${{ matrix.host == 'linux' && 'ubuntu-latest' || 'windows-latest' }}
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
         with:
           path: anubis
+          persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: forrestthewoods/superdex
-          ref: ${{ env.SUPERDEX_REF }}
+          ref: ${{ needs.resolve.outputs.sha }}
           path: superdex
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: anubis
-      - name: Build anubis
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build Anubis
         working-directory: anubis
-        run: cargo build --release
-      - name: Install SuperDex's toolchains
+        run: cargo build --release --locked
+      - name: Install SuperDex toolchains
         working-directory: superdex
         run: ../anubis/target/release/anubis install-toolchains --no-tui
-      - name: Build the wheels for Linux and Windows
+      - name: Build wheels or run native tests
         working-directory: superdex
-        run: |
-          T="//:physics_wheel //:robotics_wheel"
-          if [ "$WHEELS" = all ]; then
-            T="$T //:physics_fp64_wheel //:robotics_fp64_wheel //:physics_debugger_wheel //:studio_wheel //:mesh_cli_wheel"
-          fi
-          start=$(date +%s)
-          ../anubis/target/release/anubis build --no-tui --stats \
-            -m //mode:linux_release_static //mode:win_release -t $T
-          echo "wheel build: $(( $(date +%s) - start ))s"
-      - name: Collect
-        working-directory: superdex
-        run: |
-          mkdir -p ../dist/linux ../dist/win
-          find .anubis-out -path '*/py_wheel/*' -name '*manylinux*.whl' -exec cp {} ../dist/linux/ \;
-          find .anubis-out -path '*/py_wheel/*' -name '*win_amd64.whl' -exec cp {} ../dist/win/ \;
-          ls -l ../dist/*
+        env:
+          WHEELS: ${{ inputs.wheels }}
+        run: python ../anubis/tools/ci_superdex.py "${{ matrix.target }}" "$WHEELS"
       - uses: actions/upload-artifact@v4
+        if: matrix.target != 'native'
         with:
-          name: superdex-wheels-from-${{ matrix.host }}
-          path: dist/
+          name: wheels-${{ matrix.host }}-to-${{ matrix.target }}
+          path: dist/*.whl
+          if-no-files-found: error
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && matrix.target == 'native' }}
+        with:
+          name: native-reports-${{ matrix.host }}
+          path: reports/
           if-no-files-found: error
           retention-days: 3
 
   run:
-    needs: build
-    if: ${{ !cancelled() }}
+    needs: [resolve, build]
+    if: ${{ !cancelled() && needs.resolve.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: linux
-            runner: ubuntu-latest
-          - os: win
-            runner: windows-latest
-    runs-on: ${{ matrix.runner }}
-    defaults:
-      run:
-        shell: bash
+        host: [linux, win]
+        target: [linux, win]
+    runs-on: ${{ matrix.target == 'linux' && 'ubuntu-latest' || 'windows-latest' }}
+    timeout-minutes: 45
     steps:
-      # Only for the examples and their assets; the code comes from the wheels.
+      # Download one exact artifact so a missing builder cannot silently pass.
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheels-${{ matrix.host }}-to-${{ matrix.target }}
+          path: wheels
       - uses: actions/checkout@v4
         with:
           repository: forrestthewoods/superdex
-          ref: ${{ env.SUPERDEX_REF }}
+          ref: ${{ needs.resolve.outputs.sha }}
           path: superdex
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: superdex-wheels-from-*
-          path: wheels
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-      - name: Install each host's wheels and run the examples
-        timeout-minutes: 30
+          python-version: '3.12'
+      - name: Install into stock CPython and run examples outside the checkout
+        env:
+          WHEELS: ${{ inputs.wheels }}
         run: |
-          set -u
-          failed=0; summary=()
-          for d in wheels/superdex-wheels-from-*; do
-            host=${d##*-from-}
-            echo "=== ${{ matrix.os }} wheels from $host"
-            ls "$d/${{ matrix.os }}"
-            venv=$RUNNER_TEMP/venv-$host
-            python -m venv "$venv"
-            py=$venv/bin/python; [ -x "$py" ] || py=$venv/Scripts/python.exe
-            ok=1
-            "$py" -m pip install --quiet "$d/${{ matrix.os }}"/*.whl || ok=0
-            for ex in superdex/superdex_physics/examples/example_rigid_bodies.py \
-                      superdex/superdex_robotics/examples/basic/example_bot_loading.py; do
-              [ $ok = 1 ] || break
-              echo "--- $ex"
-              # Run from outside the checkout so only the installed packages import.
-              (cd "$RUNNER_TEMP" && timeout 600 "$py" "$GITHUB_WORKSPACE/$ex") || ok=0
-            done
-            if [ $ok = 1 ]; then summary+=("PASS  ${{ matrix.os }} wheels from $host")
-            else summary+=("FAIL  ${{ matrix.os }} wheels from $host"); failed=1; fi
-          done
-          echo; echo "=== Results"; printf '%s\n' "${summary[@]}"
-          exit $failed
+          ls -lh wheels/
+          expected=2
+          if [ "$WHEELS" = all ]; then expected=10; fi
+          files=(wheels/*.whl)
+          test "${#files[@]}" -eq "$expected"
+          python -m venv env
+          py="$GITHUB_WORKSPACE/env/bin/python"
+          if ! test -x "$py"; then py="$GITHUB_WORKSPACE/env/Scripts/python.exe"; fi
+          "$py" -m pip install --quiet wheels/*.whl
+          "$py" -m pip check
+          cd "$RUNNER_TEMP"
+          if [ "$WHEELS" = all ]; then
+            "$py" - <<'PY'
+          import json
+          import superdex.lab
+          import superdex.physics as physics
+          import superdex.physics.mesh
+          import superdex.recorder
+          import superdex.robotics
+          from superdex_studio.__main__ import find_executable, find_mesh_cli
+          from superdex_physics_debugger.__main__ import find_executable as debugger
+          assert not physics.uses_double_precision()
+          print(json.loads(superdex.lab.list_kinds()))
+          assert find_executable() and find_mesh_cli() and debugger()
+          PY
+            SUPERDEX_PRECISION=fp64 "$py" -c 'import superdex.physics as p, superdex.physics.mesh, superdex.robotics, superdex.recorder; assert p.uses_double_precision()'
+          fi
+          timeout 600 "$py" "$GITHUB_WORKSPACE/superdex/superdex_physics/examples/example_rigid_bodies.py"
+          timeout 600 "$py" "$GITHUB_WORKSPACE/superdex/superdex_robotics/examples/basic/example_bot_loading.py"
